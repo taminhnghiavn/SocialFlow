@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import {
   onAuthStateChanged,
   signOut,
@@ -19,37 +19,100 @@ import {
   BarChart3,
   Bell,
   CalendarClock,
+  CheckCircle2,
   Cloud,
   CloudOff,
   Cpu,
+  Flame,
   Globe,
   LayoutDashboard,
   LogIn,
   LogOut,
   Menu,
+  Moon,
   MoreHorizontal,
   Plus,
+  RotateCcw,
   Search,
   ShieldCheck,
   Sparkles,
+  Store,
+  Sun,
+  Truck,
   UserCog,
   Users,
   X,
   Zap,
 } from "lucide-react";
-import { AdminCmsView } from "./components/AdminCmsView";
-import { AiStudioView } from "./components/AiStudioView";
-import { AnalyticsView } from "./components/AnalyticsView";
-import { AutomationView } from "./components/AutomationView";
+import { AccountAuthModal } from "./components/AccountAuthModal";
 import { CommandPaletteModal } from "./components/CommandPaletteModal";
-import { NetworkCrmView } from "./components/NetworkCrmView";
 import { OfflineIndicator } from "./components/OfflineIndicator";
-import { OverviewView } from "./components/OverviewView";
 import { PWAInstallButton } from "./components/PWAInstallButton";
-import { SchedulerView } from "./components/SchedulerView";
-import { SecurityCloudView } from "./components/SecurityCloudView";
-import { SelfOrderPortalView } from "./components/SelfOrderPortalView";
 import { SupportChatWidget } from "./components/SupportChatWidget";
+
+// Code-split heavy views & portals via React.lazy for fast initial load
+const AdminCmsView = lazy(() =>
+  import("./components/AdminCmsView").then((m) => ({ default: m.AdminCmsView })),
+);
+const AiStudioView = lazy(() =>
+  import("./components/AiStudioView").then((m) => ({ default: m.AiStudioView })),
+);
+const AnalyticsView = lazy(() =>
+  import("./components/AnalyticsView").then((m) => ({ default: m.AnalyticsView })),
+);
+const AutomationView = lazy(() =>
+  import("./components/AutomationView").then((m) => ({ default: m.AutomationView })),
+);
+const MiniCatalogPortalView = lazy(() =>
+  import("./components/MiniCatalogPortalView").then((m) => ({
+    default: m.MiniCatalogPortalView,
+  })),
+);
+const NetworkCrmView = lazy(() =>
+  import("./components/NetworkCrmView").then((m) => ({ default: m.NetworkCrmView })),
+);
+const OrderTrackingPortalView = lazy(() =>
+  import("./components/OrderTrackingPortalView").then((m) => ({
+    default: m.OrderTrackingPortalView,
+  })),
+);
+const OverviewView = lazy(() =>
+  import("./components/OverviewView").then((m) => ({ default: m.OverviewView })),
+);
+const RoasterMobileView = lazy(() =>
+  import("./components/RoasterMobileView").then((m) => ({ default: m.RoasterMobileView })),
+);
+const SchedulerView = lazy(() =>
+  import("./components/SchedulerView").then((m) => ({ default: m.SchedulerView })),
+);
+const SecurityCloudView = lazy(() =>
+  import("./components/SecurityCloudView").then((m) => ({ default: m.SecurityCloudView })),
+);
+const SelfOrderPortalView = lazy(() =>
+  import("./components/SelfOrderPortalView").then((m) => ({
+    default: m.SelfOrderPortalView,
+  })),
+);
+
+// Hover-triggered chunk prefetch map so switching tabs feels 0ms instant
+const PREFETCH_LOADERS: Record<NavSection, () => Promise<unknown>> = {
+  overview: () => import("./components/OverviewView"),
+  automation: () => import("./components/AutomationView"),
+  "ai-studio": () => import("./components/AiStudioView"),
+  scheduler: () => import("./components/SchedulerView"),
+  "network-crm": () => import("./components/NetworkCrmView"),
+  analytics: () => import("./components/AnalyticsView"),
+  "security-cloud": () => import("./components/SecurityCloudView"),
+  "admin-cms": () => import("./components/AdminCmsView"),
+};
+const prefetchedSections = new Set<NavSection>();
+function prefetchSection(section: NavSection): void {
+  if (prefetchedSections.has(section)) return;
+  prefetchedSections.add(section);
+  void PREFETCH_LOADERS[section]?.().catch(() => {
+    prefetchedSections.delete(section);
+  });
+}
 import {
   INITIAL_ALERTS,
   INITIAL_ANTI_BAN,
@@ -80,6 +143,23 @@ import {
   subscribeAiEngineMode,
   type AiEngineMode,
 } from "./utils/aiClient";
+import {
+  exportCeoMonthlyReportExcel,
+  exportCeoMonthlyReportPdf,
+  loadDailySnapshots,
+  saveDailyAutoSnapshot,
+} from "./utils/ceoReportsAndForecast";
+import { saveOrders } from "./utils/orderLabelsPdf";
+import {
+  canAccessSection,
+  canOpenRoasterMode,
+  fetchManagedMembers,
+  logoutMemberAccount,
+  resolveGoogleUserAccount,
+  ROLE_META,
+  type AuthenticatedAccount,
+} from "./utils/rbacAuth";
+import { subscribeWorkspaceSync } from "./utils/workspaceSync";
 import type {
   AntiBanConfig,
   AutomationScenario,
@@ -126,6 +206,68 @@ export default function App() {
   const [automationInitialTab, setAutomationInitialTab] = useState<string | undefined>(undefined);
   const [workspaceVersion, setWorkspaceVersion] = useState(0);
   const [cmdOpen, setCmdOpen] = useState(false);
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [roasterModeOpen, setRoasterModeOpen] = useState(false);
+  const [activeAccount, setActiveAccount] = useState<AuthenticatedAccount | null>(null);
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      return window.localStorage.getItem("socialflow_theme_v1") === "dark";
+    } catch {
+      return false;
+    }
+  });
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [toastUndo, setToastUndo] = useState<{ label: string; onUndo: () => void } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.documentElement.classList.toggle("dark", darkMode);
+    try {
+      window.localStorage.setItem("socialflow_theme_v1", darkMode ? "dark" : "light");
+    } catch {
+      // ignore storage errors
+    }
+  }, [darkMode]);
+
+  const showToast = (message: string, undo?: { label: string; onUndo: () => void }) => {
+    setToastMsg(message);
+    setToastUndo(undo ?? null);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(
+      () => {
+        setToastMsg(null);
+        setToastUndo(null);
+      },
+      undo ? 5500 : 3200,
+    );
+  };
+
+  const [trackPortalState, setTrackPortalState] = useState<{
+    open: boolean;
+    code?: string;
+  }>(() => {
+    if (typeof window === "undefined") return { open: false };
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("track") === "1") {
+      return { open: true, code: params.get("code") || undefined };
+    }
+    return { open: false };
+  });
+
+  const [catalogPortalState, setCatalogPortalState] = useState<{
+    open: boolean;
+    refCode?: string;
+  }>(() => {
+    if (typeof window === "undefined") return { open: false };
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("catalog") === "1") {
+      return { open: true, refCode: params.get("ref") || undefined };
+    }
+    return { open: false };
+  });
+
   const [portalState, setPortalState] = useState<{
     open: boolean;
     sku?: string;
@@ -207,38 +349,40 @@ export default function App() {
     ]),
   );
   const [autoPilotEnabled, setAutoPilotEnabled] = useState<boolean>(true);
-  const [nextAutoTickSeconds, setNextAutoTickSeconds] = useState<number>(30);
+  const nextAutoTickSeconds = 30;
   const [runningScenarioId, setRunningScenarioId] = useState<string | null>(null);
 
   const t = TRANSLATIONS[lang];
-  const ownerId = user?.uid || "local-demo";
-  const currentRole: UserRole =
-    user?.email === "taminhnghia.vn@gmail.com" || !user ? "admin" : "manager";
+  const ownerId = user?.uid || activeAccount?.id || "local-demo";
+  const currentRole: UserRole = activeAccount?.role ?? "admin";
 
-  // Persist workspace to localStorage for instant offline resilience
+  // Debounced localStorage persistence (450ms) so rapid typing/clicks stay 60fps smooth
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({
-          lang,
-          fanpages,
-          posts,
-          contacts,
-          backups,
-          persona,
-          antiBan,
-          team,
-          auditLogs,
-          scenarios,
-          executionLogs: executionLogs.slice(0, 40),
-          twoFactorEnabled,
-          twoFactorVerified,
-        }),
-      );
-    } catch {
-      // Storage quota ignored cleanly
-    }
+    const handle = window.setTimeout(() => {
+      try {
+        localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify({
+            lang,
+            fanpages,
+            posts,
+            contacts,
+            backups,
+            persona,
+            antiBan,
+            team,
+            auditLogs,
+            scenarios,
+            executionLogs: executionLogs.slice(0, 40),
+            twoFactorEnabled,
+            twoFactorVerified,
+          }),
+        );
+      } catch {
+        // Storage quota ignored cleanly
+      }
+    }, 450);
+    return () => window.clearTimeout(handle);
   }, [
     lang,
     fanpages,
@@ -255,63 +399,77 @@ export default function App() {
     twoFactorVerified,
   ]);
 
-  // Live Auto-Pilot Countdown & Automatic Step Execution Engine
+  // Real-time Cross-Tab Workspace Sync (Orders, Roaster completions, Catalog edits)
+  useEffect(() => {
+    return subscribeWorkspaceSync((msg) => {
+      setWorkspaceVersion((v) => v + 1);
+      if (msg.summary) showToast(msg.summary);
+    });
+  }, []);
+
+  // Automatic Daily Safety Snapshot (runs once after initial render, max 7 daily checkpoints, zero secrets)
+  const snapshotTakenRef = useRef(false);
+  useEffect(() => {
+    if (snapshotTakenRef.current) return;
+    const tId = window.setTimeout(() => {
+      snapshotTakenRef.current = true;
+      saveDailyAutoSnapshot({ fanpages, posts, contacts, scenarios, persona });
+    }, 1500);
+    return () => window.clearTimeout(tId);
+  }, [fanpages, posts, contacts, scenarios, persona]);
+
+  // Performance-Optimized Auto-Pilot Engine (fires once every 30s — zero 1-second root re-renders!)
   useEffect(() => {
     if (!autoPilotEnabled) return;
     const timer = window.setInterval(() => {
-      setNextAutoTickSeconds((prev) => {
-        if (prev > 1) return prev - 1;
-        // Execute the next pending step across enabled scenarios automatically
-        setScenarios((current) => {
-          let executedInfo: { scenarioName: string; stepTitle: string; channel: string } | null =
-            null;
-          const updated = current.map((sc) => {
-            if (!sc.enabled || executedInfo) return sc;
-            const pendingIdx = sc.steps.findIndex((st) => st.status === "pending");
-            if (pendingIdx === -1) return sc;
-            const targetStep = sc.steps[pendingIdx];
-            executedInfo = {
-              scenarioName: sc.name,
-              stepTitle: targetStep.actionTitle,
-              channel: targetStep.channel,
-            };
-            const nextSteps = sc.steps.map((st, idx) =>
-              idx === pendingIdx ? { ...st, status: "done" as const } : st,
-            );
-            return {
-              ...sc,
-              runsCompleted: sc.runsCompleted + 1,
-              lastRunAt: new Date().toLocaleTimeString("vi-VN"),
-              steps: nextSteps,
-            };
-          });
-
-          if (executedInfo) {
-            const info = executedInfo as {
-              scenarioName: string;
-              stepTitle: string;
-              channel: string;
-            };
-            setExecutionLogs((logs) => [
-              {
-                id: `ex-${Date.now()}`,
-                scenarioName: info.scenarioName,
-                stepTitle: info.stepTitle,
-                channel: info.channel,
-                timestamp: new Date().toLocaleTimeString("vi-VN"),
-                outcome:
-                  lang === "vi"
-                    ? "Tự động chạy theo lịch · Thành công"
-                    : "Auto-scheduled run · Completed",
-              },
-              ...logs.slice(0, 39),
-            ]);
-          }
-          return updated;
+      setScenarios((current) => {
+        let executedInfo: { scenarioName: string; stepTitle: string; channel: string } | null =
+          null;
+        const updated = current.map((sc) => {
+          if (!sc.enabled || executedInfo) return sc;
+          const pendingIdx = sc.steps.findIndex((st) => st.status === "pending");
+          if (pendingIdx === -1) return sc;
+          const targetStep = sc.steps[pendingIdx];
+          executedInfo = {
+            scenarioName: sc.name,
+            stepTitle: targetStep.actionTitle,
+            channel: targetStep.channel,
+          };
+          const nextSteps = sc.steps.map((st, idx) =>
+            idx === pendingIdx ? { ...st, status: "done" as const } : st,
+          );
+          return {
+            ...sc,
+            runsCompleted: sc.runsCompleted + 1,
+            lastRunAt: new Date().toLocaleTimeString("vi-VN"),
+            steps: nextSteps,
+          };
         });
-        return 30;
+
+        if (executedInfo) {
+          const info = executedInfo as {
+            scenarioName: string;
+            stepTitle: string;
+            channel: string;
+          };
+          setExecutionLogs((logs) => [
+            {
+              id: `ex-${Date.now()}`,
+              scenarioName: info.scenarioName,
+              stepTitle: info.stepTitle,
+              channel: info.channel,
+              timestamp: new Date().toLocaleTimeString("vi-VN"),
+              outcome:
+                lang === "vi"
+                  ? "Tự động chạy theo lịch · Thành công"
+                  : "Auto-scheduled run · Completed",
+            },
+            ...logs.slice(0, 39),
+          ]);
+        }
+        return updated;
       });
-    }, 1000);
+    }, 30_000);
     return () => window.clearInterval(timer);
   }, [autoPilotEnabled, lang]);
 
@@ -349,11 +507,36 @@ export default function App() {
     setAiEngine(next);
   };
 
-  // Firebase Auth listener
+  // Sync managed team directory on mount & enforce RBAC route guard
+  useEffect(() => {
+    void fetchManagedMembers().then((members) => {
+      if (members.length > 0) setTeam(members);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (currentRole !== "roaster" && !canAccessSection(currentRole, activeNav)) {
+      setActiveNav("overview");
+    }
+  }, [currentRole, activeNav]);
+
+  // Firebase Auth listener (resolves Google ID role from RBAC directory)
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (firebaseUser) => {
       setUser(firebaseUser);
       setAuthReady(true);
+
+      if (firebaseUser?.email) {
+        try {
+          const resolved = await resolveGoogleUserAccount(
+            firebaseUser.email,
+            firebaseUser.displayName,
+          );
+          setActiveAccount(resolved);
+        } catch {
+          // keep fallback state
+        }
+      }
 
       if (firebaseUser && !offlineMode) {
         try {
@@ -492,8 +675,16 @@ export default function App() {
 
   const handleSignOut = async () => {
     clearGoogleAccessToken();
-    await signOut(auth);
+    await logoutMemberAccount();
+    try {
+      await signOut(auth);
+    } catch {
+      // ignore if firebase auth wasn't active
+    }
+    setActiveAccount(null);
+    setRoasterModeOpen(false);
     setTwoFactorVerified(false);
+    showToast(lang === "vi" ? "Đã đăng xuất tài khoản." : "Signed out.");
   };
 
   const handleAddFanpage = async (page: Omit<FanpageAccount, "id" | "ownerId">) => {
@@ -553,6 +744,15 @@ export default function App() {
     }
   };
 
+  const handleReschedulePost = (id: string, newScheduledAt: string) => {
+    setPosts((prev) => prev.map((p) => (p.id === id ? { ...p, scheduledAt: newScheduledAt } : p)));
+    showToast(
+      lang === "vi"
+        ? `Đã dời lịch bài đăng sang ${newScheduledAt}.`
+        : `Rescheduled post to ${newScheduledAt}.`,
+    );
+  };
+
   const handleAddPost = async (post: Omit<ScheduledPost, "id" | "ownerId">) => {
     const newId = sanitizeId(`post_${Date.now()}`);
     const fullPost: ScheduledPost = {
@@ -606,7 +806,30 @@ export default function App() {
   };
 
   const handleDeletePost = async (id: string) => {
+    const idx = posts.findIndex((p) => p.id === id);
+    const removed = idx >= 0 ? posts[idx] : null;
     setPosts((prev) => prev.filter((p) => p.id !== id));
+
+    if (removed) {
+      showToast(
+        lang === "vi"
+          ? `Đã xóa bài "${removed.title.slice(0, 32)}..." khỏi lịch.`
+          : `Deleted "${removed.title.slice(0, 32)}..." from schedule.`,
+        {
+          label: lang === "vi" ? "Hoàn tác (5s)" : "Undo (5s)",
+          onUndo: () => {
+            setPosts((prev) => {
+              if (prev.some((p) => p.id === removed.id)) return prev;
+              const next = [...prev];
+              next.splice(Math.min(idx, next.length), 0, removed);
+              return next;
+            });
+            showToast(lang === "vi" ? "Đã khôi phục bài đăng vào lịch!" : "Restored scheduled post!");
+          },
+        },
+      );
+    }
+
     if (user && !offlineMode && !id.startsWith("post-")) {
       try {
         await deleteDoc(doc(db, "scheduledPosts", id));
@@ -994,6 +1217,8 @@ export default function App() {
   };
 
   const openSelfOrderPortal = (params?: { sku?: string; refCode?: string; lot?: string }) => {
+    setCatalogPortalState({ open: false });
+    setTrackPortalState({ open: false });
     setPortalState({
       open: true,
       sku: params?.sku,
@@ -1011,7 +1236,70 @@ export default function App() {
     }
   };
 
+  const openMiniCatalogPortal = (refCode?: string) => {
+    setPortalState({ open: false });
+    setTrackPortalState({ open: false });
+    setCatalogPortalState({ open: true, refCode });
+  };
+
+  const exitMiniCatalogPortal = () => {
+    setCatalogPortalState({ open: false });
+    if (typeof window !== "undefined" && window.location.search.includes("catalog=1")) {
+      const cleanUrl = `${window.location.origin}${window.location.pathname}`;
+      window.history.replaceState({}, "", cleanUrl);
+    }
+  };
+
+  const openOrderTrackerPortal = (code?: string) => {
+    setPortalState({ open: false });
+    setCatalogPortalState({ open: false });
+    setTrackPortalState({ open: true, code });
+  };
+
+  const exitOrderTrackerPortal = () => {
+    setTrackPortalState({ open: false });
+    if (typeof window !== "undefined" && window.location.search.includes("track=1")) {
+      const cleanUrl = `${window.location.origin}${window.location.pathname}`;
+      window.history.replaceState({}, "", cleanUrl);
+    }
+  };
+
+  const handleRestoreLatestDailySnapshot = () => {
+    const snapshots = loadDailySnapshots();
+    if (snapshots.length === 0) {
+      showToast(
+        lang === "vi"
+          ? "Chưa có bản chụp Daily Snapshot nào để khôi phục."
+          : "No daily snapshot found to restore.",
+      );
+      return;
+    }
+    const latest = snapshots[0];
+    setFanpages(latest.data.fanpages);
+    setPosts(latest.data.posts);
+    setContacts(latest.data.contacts);
+    setScenarios(latest.data.scenarios);
+    setPersona(latest.data.persona);
+    if (Array.isArray(latest.data.orders)) {
+      saveOrders(latest.data.orders);
+    }
+    setWorkspaceVersion((v) => v + 1);
+    showToast(
+      lang === "vi"
+        ? `Đã khôi phục bản chụp ngày ${latest.id} (${latest.savedAtLabel}) · ${latest.counts.orders} đơn & ${latest.counts.posts} bài!`
+        : `Restored daily snapshot ${latest.id} (${latest.savedAtLabel})!`,
+    );
+  };
+
   const handleDeepJump = (section: NavSection, subTab?: string) => {
+    if (!canAccessSection(currentRole, section)) {
+      showToast(
+        lang === "vi"
+          ? `Quyền hiện tại (${ROLE_META[currentRole].shortVi}) không được phép truy cập mục này.`
+          : `Your current role (${currentRole}) cannot access this section.`,
+      );
+      return;
+    }
     if (section === "ai-studio") setStudioInitialTab(subTab);
     if (section === "scheduler") setSchedulerInitialTab(subTab);
     if (section === "network-crm") setCrmInitialTab(subTab);
@@ -1019,7 +1307,7 @@ export default function App() {
     setActiveNav(section);
   };
 
-  const navGroups: {
+  const rawNavGroups: {
     groupLabel: string;
     items: { id: NavSection; label: string; icon: React.ElementType }[];
   }[] = [
@@ -1048,31 +1336,141 @@ export default function App() {
     },
   ];
 
-  const mobilePrimaryTabs: { id: NavSection; shortLabel: string; icon: React.ElementType }[] = [
-    { id: "overview", shortLabel: lang === "vi" ? "Tổng quan" : "Home", icon: LayoutDashboard },
-    { id: "scheduler", shortLabel: lang === "vi" ? "Lịch đăng" : "Schedule", icon: CalendarClock },
-    { id: "network-crm", shortLabel: lang === "vi" ? "CRM & Sỉ" : "CRM", icon: Users },
-    { id: "ai-studio", shortLabel: lang === "vi" ? "Studio" : "Studio", icon: Sparkles },
-  ];
+  const navGroups = rawNavGroups
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((it) => canAccessSection(currentRole, it.id)),
+    }))
+    .filter((group) => group.items.length > 0);
+
+  const mobilePrimaryTabs: { id: NavSection; shortLabel: string; icon: React.ElementType }[] = (
+    [
+      { id: "overview" as NavSection, shortLabel: lang === "vi" ? "Tổng quan" : "Home", icon: LayoutDashboard },
+      { id: "scheduler" as NavSection, shortLabel: lang === "vi" ? "Lịch đăng" : "Schedule", icon: CalendarClock },
+      { id: "network-crm" as NavSection, shortLabel: lang === "vi" ? "CRM & Sỉ" : "CRM", icon: Users },
+      { id: "ai-studio" as NavSection, shortLabel: lang === "vi" ? "Studio" : "Studio", icon: Sparkles },
+    ]
+  ).filter((tab) => canAccessSection(currentRole, tab.id));
 
   const unreadAlertsCount = alerts.filter((a) => !a.read).length;
 
+  const lazyFallback = (
+    <div className="space-y-5 animate-pulse py-2" aria-busy="true">
+      <div className="flex items-center justify-between gap-4">
+        <div className="space-y-2">
+          <div className="h-6 w-52 bg-slate-200 rounded-lg" />
+          <div className="h-3.5 w-80 max-w-[70vw] bg-slate-200/80 rounded-md" />
+        </div>
+        <div className="h-10 w-36 bg-slate-200 rounded-xl hidden sm:block" />
+      </div>
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+            <div className="h-3 w-24 bg-slate-200 rounded" />
+            <div className="h-7 w-28 bg-slate-200 rounded" />
+            <div className="h-3 w-32 bg-slate-100 rounded" />
+          </div>
+        ))}
+      </div>
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+        <div className="h-56 bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+          <div className="h-4 w-44 bg-slate-200 rounded" />
+          <div className="h-36 w-full bg-slate-100 rounded-lg" />
+        </div>
+        <div className="h-56 bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+          <div className="h-4 w-44 bg-slate-200 rounded" />
+          <div className="h-36 w-full bg-slate-100 rounded-lg" />
+        </div>
+      </div>
+    </div>
+  );
+
+  // Fullscreen Public Order & Roast Tracking Portal (?track=1)
+  if (trackPortalState.open) {
+    return (
+      <Suspense fallback={lazyFallback}>
+        <OrderTrackingPortalView
+          lang={lang}
+          initialQuery={trackPortalState.code}
+          onExitPortal={exitOrderTrackerPortal}
+          onReorderSku={(sku, refCode, lot) => openSelfOrderPortal({ sku, refCode, lot })}
+        />
+      </Suspense>
+    );
+  }
+
+  // Fullscreen Public Mini-Catalog Bio Link (?catalog=1)
+  if (catalogPortalState.open) {
+    return (
+      <Suspense fallback={lazyFallback}>
+        <MiniCatalogPortalView
+          lang={lang}
+          initialRefCode={catalogPortalState.refCode}
+          onExitPortal={exitMiniCatalogPortal}
+          onOrderSku={(sku, refCode) => openSelfOrderPortal({ sku, refCode })}
+        />
+      </Suspense>
+    );
+  }
+
+  // Fullscreen Public Self-Order Portal (?order=1)
   if (portalState.open) {
     return (
-      <SelfOrderPortalView
-        lang={lang}
-        initialSku={portalState.sku}
-        initialRefCode={portalState.refCode}
-        initialLotCode={portalState.lot}
-        onExitPortal={exitSelfOrderPortal}
-        onOrderCreated={(order) => {
-          pushSystemAlert(
-            lang === "vi" ? "Đơn mới từ Cổng Tự Đặt QR!" : "New Self-Order Portal Order!",
-            `${order.orderCode} · ${order.customerName} (${order.qty}× ${order.sku})`,
-            "success",
-          );
-        }}
-      />
+      <Suspense fallback={lazyFallback}>
+        <SelfOrderPortalView
+          lang={lang}
+          initialSku={portalState.sku}
+          initialRefCode={portalState.refCode}
+          initialLotCode={portalState.lot}
+          onExitPortal={exitSelfOrderPortal}
+          onOrderCreated={(order) => {
+            pushSystemAlert(
+              lang === "vi" ? "Đơn mới từ Cổng Tự Đặt QR!" : "New Self-Order Portal Order!",
+              `${order.orderCode} · ${order.customerName} (${order.qty}× ${order.sku})`,
+              "success",
+            );
+          }}
+        />
+      </Suspense>
+    );
+  }
+
+  // Dedicated Minimal Mobile Roastery & Packing View (forced for roaster role, optional preview for admin/manager)
+  if (currentRole === "roaster" || roasterModeOpen) {
+    return (
+      <>
+        <Suspense fallback={lazyFallback}>
+          <RoasterMobileView
+            lang={lang}
+            currentRole={currentRole}
+            activeAccount={activeAccount}
+            onExitToDashboard={
+              currentRole !== "roaster" ? () => setRoasterModeOpen(false) : undefined
+            }
+            onOpenAccountModal={() => setAccountModalOpen(true)}
+            onSignOut={handleSignOut}
+            onNotify={showToast}
+          />
+        </Suspense>
+        <AccountAuthModal
+          open={accountModalOpen}
+          lang={lang}
+          activeAccount={activeAccount}
+          firebaseReady={Boolean(auth)}
+          onClose={() => setAccountModalOpen(false)}
+          onGoogleLogin={handleGoogleSignIn}
+          onAccountAuthenticated={(acc) => {
+            setActiveAccount(acc);
+            if (acc.role !== "roaster") setRoasterModeOpen(false);
+            showToast(
+              lang === "vi"
+                ? `Đã chuyển sang ${acc.displayName} (${ROLE_META[acc.role].shortVi})`
+                : `Switched to ${acc.displayName}`,
+            );
+          }}
+          onSignOut={handleSignOut}
+        />
+      </>
     );
   }
 
@@ -1103,6 +1501,8 @@ export default function App() {
                   <button
                     key={item.id}
                     type="button"
+                    onMouseEnter={() => prefetchSection(item.id)}
+                    onFocus={() => prefetchSection(item.id)}
                     onClick={() => setActiveNav(item.id)}
                     className={`w-full flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
                       active
@@ -1180,15 +1580,33 @@ export default function App() {
               referrerPolicy="no-referrer"
               className="w-8 h-8 rounded-full object-cover shrink-0 bg-slate-200"
             />
-            <div className="min-w-0 flex-1">
-              <div className="text-xs font-semibold text-slate-900 truncate">
-                {user?.displayName || persona.name}
+            <button
+              type="button"
+              onClick={() => setAccountModalOpen(true)}
+              className="min-w-0 flex-1 text-left"
+            >
+              <div className="text-xs font-semibold text-slate-900 truncate flex items-center gap-1.5">
+                <span className="truncate">
+                  {activeAccount?.displayName || user?.displayName || persona.name}
+                </span>
               </div>
-              <div className="text-[11px] text-slate-500 truncate">
-                {user ? user.email : lang === "vi" ? "Chế độ dùng thử cục bộ" : "Local workspace"}
+              <div className="text-[11px] text-slate-500 truncate flex items-center gap-1">
+                <span className="font-semibold text-blue-700">
+                  {ROLE_META[currentRole].shortVi}
+                </span>
+                <span>·</span>
+                <span className="truncate">
+                  {activeAccount
+                    ? activeAccount.authType === "google"
+                      ? "Google ID"
+                      : `@${activeAccount.username}`
+                    : lang === "vi"
+                      ? "Đăng nhập / Đổi TK"
+                      : "Sign in / Switch"}
+                </span>
               </div>
-            </div>
-            {user ? (
+            </button>
+            {activeAccount || user ? (
               <button
                 type="button"
                 onClick={handleSignOut}
@@ -1200,8 +1618,8 @@ export default function App() {
             ) : (
               <button
                 type="button"
-                onClick={handleGoogleSignIn}
-                title={t.actions.signInGoogle}
+                onClick={() => setAccountModalOpen(true)}
+                title={lang === "vi" ? "Đăng nhập Google ID / Thành viên" : "Sign in"}
                 className="p-1.5 text-blue-600 hover:text-blue-700 rounded-md"
               >
                 <LogIn className="w-4 h-4" />
@@ -1246,6 +1664,8 @@ export default function App() {
                       <button
                         key={item.id}
                         type="button"
+                        onMouseEnter={() => prefetchSection(item.id)}
+                        onFocus={() => prefetchSection(item.id)}
                         onClick={() => {
                           setActiveNav(item.id);
                           setMobileMenuOpen(false);
@@ -1309,33 +1729,58 @@ export default function App() {
                 {offlineMode ? <CloudOff className="w-4 h-4" /> : <Cloud className="w-4 h-4" />}
                 <span>{offlineMode ? "Offline" : "Cloud Sync"}</span>
               </button>
-              {user ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  openMiniCatalogPortal();
+                }}
+                className="min-h-[44px] px-3 text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl inline-flex items-center justify-center gap-1.5"
+              >
+                <Store className="w-4 h-4" />
+                <span>{lang === "vi" ? "Mini-Catalog" : "Catalog"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  openOrderTrackerPortal();
+                }}
+                className="min-h-[44px] px-3 text-xs font-semibold text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-xl inline-flex items-center justify-center gap-1.5"
+              >
+                <Truck className="w-4 h-4" />
+                <span>{lang === "vi" ? "Tra cứu đơn" : "Track Order"}</span>
+              </button>
+              {canOpenRoasterMode(currentRole) && (
                 <button
                   type="button"
                   onClick={() => {
-                    void handleSignOut();
                     setMobileMenuOpen(false);
+                    setRoasterModeOpen(true);
                   }}
-                  className="col-span-2 min-h-[44px] px-4 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-xl inline-flex items-center justify-center gap-2"
+                  className="col-span-2 min-h-[44px] px-3 text-xs font-semibold text-orange-800 bg-orange-50 border border-orange-200 rounded-xl inline-flex items-center justify-center gap-1.5"
                 >
-                  <LogOut className="w-4 h-4" />
-                  <span>
-                    {t.actions.signOut} ({user.email})
-                  </span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    void handleGoogleSignIn();
-                    setMobileMenuOpen(false);
-                  }}
-                  className="col-span-2 min-h-[48px] px-4 text-sm font-semibold text-white bg-blue-600 rounded-xl inline-flex items-center justify-center gap-2"
-                >
-                  <LogIn className="w-4 h-4" />
-                  <span>{t.actions.signInGoogle}</span>
+                  <Flame className="w-4 h-4" />
+                  <span>{lang === "vi" ? "Xưởng rang Mobile" : "Roastery Mobile"}</span>
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setAccountModalOpen(true);
+                }}
+                className="col-span-2 min-h-[46px] px-4 text-sm font-semibold text-white bg-blue-600 rounded-xl inline-flex items-center justify-center gap-2"
+              >
+                <UserCog className="w-4 h-4" />
+                <span>
+                  {activeAccount
+                    ? `${activeAccount.displayName} · ${ROLE_META[activeAccount.role].shortVi}`
+                    : lang === "vi"
+                      ? "Tài khoản Google ID / Thành viên"
+                      : "Google ID / Member Account"}
+                </span>
+              </button>
             </div>
           </div>
         </div>
@@ -1360,7 +1805,36 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => openMiniCatalogPortal()}
+              title={lang === "vi" ? "Mở Mini-Catalog gắn Bio (?catalog=1)" : "Open Bio Mini-Catalog"}
+              className="hidden md:inline-flex items-center gap-1.5 min-h-[36px] px-2.5 text-xs font-medium text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200/80 border border-slate-200 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <Store className="w-3.5 h-3.5 text-amber-600" />
+              <span>Catalog</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openOrderTrackerPortal()}
+              title={lang === "vi" ? "Mở Cổng Tra Cứu Đơn Hàng (?track=1)" : "Open Public Order Tracker"}
+              className="hidden lg:inline-flex items-center gap-1.5 min-h-[36px] px-2.5 text-xs font-medium text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200/80 border border-slate-200 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <Truck className="w-3.5 h-3.5 text-blue-600" />
+              <span>{lang === "vi" ? "Tra cứu" : "Track"}</span>
+            </button>
+            {canOpenRoasterMode(currentRole) && (
+              <button
+                type="button"
+                onClick={() => setRoasterModeOpen(true)}
+                title={lang === "vi" ? "Chế độ Xưởng Rang Mobile (ẩn tài chính)" : "Roaster Mobile Mode"}
+                className="hidden xl:inline-flex items-center gap-1.5 min-h-[36px] px-2.5 text-xs font-medium text-orange-800 bg-orange-50 hover:bg-orange-100 border border-orange-200 rounded-lg transition-colors whitespace-nowrap"
+              >
+                <Flame className="w-3.5 h-3.5" />
+                <span>{lang === "vi" ? "Xưởng rang" : "Roastery"}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setCmdOpen(true)}
@@ -1374,6 +1848,23 @@ export default function App() {
               <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono font-semibold text-slate-500 bg-white border border-slate-200 rounded">
                 Ctrl+K
               </kbd>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDarkMode((v) => !v)}
+              title={
+                darkMode
+                  ? lang === "vi"
+                    ? "Chuyển sang giao diện Sáng"
+                    : "Switch to Light Mode"
+                  : lang === "vi"
+                    ? "Chuyển sang giao diện Tối (Dark Mode)"
+                    : "Switch to Dark Mode"
+              }
+              aria-label="Toggle dark mode"
+              className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200/80 border border-slate-200 rounded-lg transition-colors"
+            >
+              {darkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
             </button>
             <PWAInstallButton lang={lang} compact />
             {/* Push Alerts Drawer Trigger */}
@@ -1426,13 +1917,28 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setActiveNav("automation")}
-              className="inline-flex items-center gap-1.5 min-h-[36px] lg:min-h-[38px] px-3 sm:px-3.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              onClick={() => setAccountModalOpen(true)}
+              className={`min-h-[36px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 ${ROLE_META[currentRole].badgeClass}`}
             >
-              <Plus className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{t.actions.newCampaign}</span>
-              <span className="sm:hidden">{lang === "vi" ? "Tự chạy" : "Auto"}</span>
+              <UserCog className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">
+                {activeAccount
+                  ? `${activeAccount.displayName.split(" ")[0]} · ${ROLE_META[currentRole].shortVi}`
+                  : ROLE_META[currentRole].shortVi}
+              </span>
             </button>
+
+            {canAccessSection(currentRole, "automation") && (
+              <button
+                type="button"
+                onClick={() => setActiveNav("automation")}
+                className="inline-flex items-center gap-1.5 min-h-[36px] lg:min-h-[38px] px-3 sm:px-3.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{t.actions.newCampaign}</span>
+                <span className="sm:hidden">{lang === "vi" ? "Tự chạy" : "Auto"}</span>
+              </button>
+            )}
           </div>
         </header>
 
@@ -1446,152 +1952,186 @@ export default function App() {
         )}
 
         <main className="flex-1 p-3.5 sm:p-6 max-w-[1360px] w-full mx-auto pb-28 lg:pb-16">
-          {activeNav === "overview" && (
-            <OverviewView
-              lang={lang}
-              fanpages={fanpages}
-              posts={posts}
-              contacts={contacts}
-              activePersonaName={persona.name}
-              activeScenariosCount={scenarios.filter((s) => s.enabled).length}
-              autoPilotEnabled={autoPilotEnabled}
-              nextAutoTickSeconds={nextAutoTickSeconds}
-              onQuickLaunchTopic={(topic) => {
-                setLaunchTopic(topic);
-                handleDeepJump("ai-studio", "trend");
-              }}
-              onNavigateScheduler={() => handleDeepJump("scheduler", "schedule")}
-              onNavigateAutomation={() => handleDeepJump("automation")}
-              onDeepJump={handleDeepJump}
-              onApplyRoarPreset={handleApplyRoarPreset}
-            />
-          )}
+          <Suspense fallback={lazyFallback}>
+            {activeNav === "overview" && (
+              <OverviewView
+                lang={lang}
+                fanpages={fanpages}
+                posts={posts}
+                contacts={contacts}
+                activePersonaName={persona.name}
+                activeScenariosCount={scenarios.filter((s) => s.enabled).length}
+                autoPilotEnabled={autoPilotEnabled}
+                nextAutoTickSeconds={nextAutoTickSeconds}
+                onQuickLaunchTopic={(topic) => {
+                  setLaunchTopic(topic);
+                  handleDeepJump("ai-studio", "trend");
+                }}
+                onNavigateScheduler={() => handleDeepJump("scheduler", "schedule")}
+                onNavigateAutomation={() => handleDeepJump("automation")}
+                onDeepJump={handleDeepJump}
+                onApplyRoarPreset={handleApplyRoarPreset}
+              />
+            )}
 
-          {activeNav === "automation" && (
-            <AutomationView
-              key={`auto-${workspaceVersion}`}
-              lang={lang}
-              initialTab={automationInitialTab}
-              scenarios={scenarios}
-              executionLogs={executionLogs}
-              trendRadar={INITIAL_TREND_RADAR}
-              fanpages={fanpages}
-              posts={posts}
-              contacts={contacts}
-              persona={persona}
-              ownerId={ownerId}
-              autoPilotEnabled={autoPilotEnabled}
-              nextAutoTickSeconds={nextAutoTickSeconds}
-              runningScenarioId={runningScenarioId}
-              onToggleAutoPilot={() => setAutoPilotEnabled((v) => !v)}
-              onToggleScenario={handleToggleScenario}
-              onRunScenarioNow={handleRunScenarioNow}
-              onAddScenarioWithPosts={handleAddScenarioWithPosts}
-              onScheduleSinglePost={handleAddPost}
-              onUpdatePostStatus={handleUpdatePostStatus}
-              onImportContacts={handleImportContacts}
-              onUpdateContact={handleUpdateContact}
-            />
-          )}
+            {activeNav === "automation" && canAccessSection(currentRole, "automation") && (
+              <AutomationView
+                key={`auto-${workspaceVersion}`}
+                lang={lang}
+                initialTab={automationInitialTab}
+                scenarios={scenarios}
+                executionLogs={executionLogs}
+                trendRadar={INITIAL_TREND_RADAR}
+                fanpages={fanpages}
+                posts={posts}
+                contacts={contacts}
+                persona={persona}
+                ownerId={ownerId}
+                autoPilotEnabled={autoPilotEnabled}
+                nextAutoTickSeconds={nextAutoTickSeconds}
+                runningScenarioId={runningScenarioId}
+                onToggleAutoPilot={() => setAutoPilotEnabled((v) => !v)}
+                onToggleScenario={handleToggleScenario}
+                onRunScenarioNow={handleRunScenarioNow}
+                onAddScenarioWithPosts={handleAddScenarioWithPosts}
+                onScheduleSinglePost={handleAddPost}
+                onUpdatePostStatus={handleUpdatePostStatus}
+                onImportContacts={handleImportContacts}
+                onUpdateContact={handleUpdateContact}
+              />
+            )}
 
-          {activeNav === "ai-studio" && (
-            <AiStudioView
-              key={`studio-${workspaceVersion}`}
-              lang={lang}
-              initialTopic={launchTopic}
-              initialTab={studioInitialTab}
-              persona={persona}
-              fanpages={fanpages}
-              onUpdatePersona={setPersona}
-              onSchedulePost={handleAddPost}
-            />
-          )}
+            {activeNav === "ai-studio" && canAccessSection(currentRole, "ai-studio") && (
+              <AiStudioView
+                key={`studio-${workspaceVersion}`}
+                lang={lang}
+                initialTopic={launchTopic}
+                initialTab={studioInitialTab}
+                persona={persona}
+                fanpages={fanpages}
+                onUpdatePersona={setPersona}
+                onSchedulePost={handleAddPost}
+              />
+            )}
 
-          {activeNav === "scheduler" && (
-            <SchedulerView
-              key={`sched-${workspaceVersion}`}
-              lang={lang}
-              initialTab={schedulerInitialTab}
-              fanpages={fanpages}
-              posts={posts}
-              persona={persona}
-              onAddFanpage={handleAddFanpage}
-              onToggleFanpageFlag={handleToggleFanpageFlag}
-              onAddPost={handleAddPost}
-              onUpdatePostStatus={handleUpdatePostStatus}
-              onDeletePost={handleDeletePost}
-            />
-          )}
+            {activeNav === "scheduler" && canAccessSection(currentRole, "scheduler") && (
+              <SchedulerView
+                key={`sched-${workspaceVersion}`}
+                lang={lang}
+                initialTab={schedulerInitialTab}
+                fanpages={fanpages}
+                posts={posts}
+                persona={persona}
+                onAddFanpage={handleAddFanpage}
+                onToggleFanpageFlag={handleToggleFanpageFlag}
+                onAddPost={handleAddPost}
+                onUpdatePostStatus={handleUpdatePostStatus}
+                onReschedulePost={handleReschedulePost}
+                onDeletePost={handleDeletePost}
+              />
+            )}
 
-          {activeNav === "network-crm" && (
-            <NetworkCrmView
-              key={`crm-${workspaceVersion}`}
-              lang={lang}
-              initialTab={crmInitialTab}
-              contacts={contacts}
-              fanpages={fanpages}
-              posts={posts}
-              persona={persona}
-              antiBan={antiBan}
-              ownerId={ownerId}
-              onImportContacts={handleImportContacts}
-              onUpdateContact={handleUpdateContact}
-              onOpenSelfOrderPortal={openSelfOrderPortal}
-            />
-          )}
+            {activeNav === "network-crm" && canAccessSection(currentRole, "network-crm") && (
+              <NetworkCrmView
+                key={`crm-${workspaceVersion}`}
+                lang={lang}
+                initialTab={crmInitialTab}
+                contacts={contacts}
+                fanpages={fanpages}
+                posts={posts}
+                persona={persona}
+                antiBan={antiBan}
+                ownerId={ownerId}
+                onImportContacts={handleImportContacts}
+                onUpdateContact={handleUpdateContact}
+                onOpenSelfOrderPortal={openSelfOrderPortal}
+              />
+            )}
 
-          {activeNav === "analytics" && (
-            <AnalyticsView
-              lang={lang}
-              fanpages={fanpages}
-              posts={posts}
-              contacts={contacts}
-            />
-          )}
+            {activeNav === "analytics" && canAccessSection(currentRole, "analytics") && (
+              <AnalyticsView
+                lang={lang}
+                fanpages={fanpages}
+                posts={posts}
+                contacts={contacts}
+              />
+            )}
 
-          {activeNav === "security-cloud" && (
-            <SecurityCloudView
-              lang={lang}
-              antiBan={antiBan}
-              twoFactorEnabled={twoFactorEnabled}
-              twoFactorVerified={twoFactorVerified}
-              offlineMode={offlineMode}
-              pendingOfflineSyncCount={pendingOfflineSyncCount}
-              backups={backups}
-              isAuthenticated={Boolean(user)}
-              onUpdateAntiBan={setAntiBan}
-              onToggleTwoFactor={(enabled, verified) => {
-                setTwoFactorEnabled(enabled);
-                setTwoFactorVerified(verified);
-              }}
-              onToggleOfflineMode={setOfflineMode}
-              onCreateBackup={handleCreateBackup}
-              onExportWorkspaceJson={handleExportWorkspaceJson}
-              onImportWorkspaceJson={handleImportWorkspaceJson}
-            />
-          )}
+            {activeNav === "security-cloud" && canAccessSection(currentRole, "security-cloud") && (
+              <SecurityCloudView
+                lang={lang}
+                antiBan={antiBan}
+                twoFactorEnabled={twoFactorEnabled}
+                twoFactorVerified={twoFactorVerified}
+                offlineMode={offlineMode}
+                pendingOfflineSyncCount={pendingOfflineSyncCount}
+                backups={backups}
+                isAuthenticated={Boolean(user || activeAccount)}
+                onUpdateAntiBan={setAntiBan}
+                onToggleTwoFactor={(enabled, verified) => {
+                  setTwoFactorEnabled(enabled);
+                  setTwoFactorVerified(verified);
+                }}
+                onToggleOfflineMode={setOfflineMode}
+                onCreateBackup={handleCreateBackup}
+                onExportWorkspaceJson={handleExportWorkspaceJson}
+                onImportWorkspaceJson={handleImportWorkspaceJson}
+              />
+            )}
 
-          {activeNav === "admin-cms" && (
-            <AdminCmsView
-              lang={lang}
-              currentRole={currentRole}
-              team={team}
-              posts={posts}
-              auditLogs={auditLogs}
-              onChangeMemberRole={(memberId, role) =>
-                setTeam((prev) => prev.map((m) => (m.id === memberId ? { ...m, role } : m)))
-              }
-              onApprovePost={(postId) => handleUpdatePostStatus(postId, "scheduled")}
-              onSubmitFeedback={handleSubmitFeedback}
-            />
-          )}
+            {activeNav === "admin-cms" && canAccessSection(currentRole, "admin-cms") && (
+              <AdminCmsView
+                lang={lang}
+                currentRole={currentRole}
+                activeAccount={activeAccount}
+                team={team}
+                posts={posts}
+                auditLogs={auditLogs}
+                onSyncTeam={setTeam}
+                onChangeMemberRole={(memberId, role) =>
+                  setTeam((prev) => prev.map((m) => (m.id === memberId ? { ...m, role } : m)))
+                }
+                onApprovePost={(postId) => handleUpdatePostStatus(postId, "scheduled")}
+                onSubmitFeedback={handleSubmitFeedback}
+                onOpenAccountModal={() => setAccountModalOpen(true)}
+                onNotify={showToast}
+              />
+            )}
+          </Suspense>
         </main>
       </div>
+
+      {/* Clean Floating Toast Notification with Optional 5s Undo Action */}
+      {toastMsg && (
+        <div
+          role="status"
+          className="fixed bottom-20 lg:bottom-6 right-4 z-50 max-w-md px-4 py-3 rounded-xl bg-slate-900 text-white text-xs font-medium shadow-xl border border-slate-700 flex items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span className="leading-snug">{toastMsg}</span>
+          </div>
+          {toastUndo && (
+            <button
+              type="button"
+              onClick={() => {
+                const fn = toastUndo.onUndo;
+                setToastUndo(null);
+                fn();
+              }}
+              className="min-h-[30px] inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-md whitespace-nowrap shrink-0"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>{toastUndo.label}</span>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Fixed Mobile Bottom Tab Bar (56px height, Natural Thumb Reach Zone) */}
       <nav
         aria-label="Mobile navigation"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 h-14 bg-white/95 backdrop-blur-md border-t border-slate-200 grid grid-cols-5 items-center"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 h-14 bg-white/95 backdrop-blur-md border-t border-slate-200 flex items-center justify-around"
       >
         {mobilePrimaryTabs.map((tab) => {
           const Icon = tab.icon;
@@ -1600,8 +2140,9 @@ export default function App() {
             <button
               key={tab.id}
               type="button"
+              onTouchStart={() => prefetchSection(tab.id)}
               onClick={() => setActiveNav(tab.id)}
-              className={`min-h-[44px] h-full flex flex-col items-center justify-center gap-0.5 transition-colors ${
+              className={`flex-1 min-h-[44px] h-full flex flex-col items-center justify-center gap-0.5 transition-colors ${
                 active ? "text-blue-600" : "text-slate-500"
               }`}
             >
@@ -1615,7 +2156,7 @@ export default function App() {
         <button
           type="button"
           onClick={() => setMobileMenuOpen(true)}
-          className={`min-h-[44px] h-full flex flex-col items-center justify-center gap-0.5 transition-colors ${
+          className={`flex-1 min-h-[44px] h-full flex flex-col items-center justify-center gap-0.5 transition-colors ${
             ["automation", "analytics", "security-cloud", "admin-cms"].includes(activeNav)
               ? "text-blue-600"
               : "text-slate-500"
@@ -1628,6 +2169,30 @@ export default function App() {
         </button>
       </nav>
 
+      <AccountAuthModal
+        open={accountModalOpen}
+        lang={lang}
+        activeAccount={activeAccount}
+        firebaseReady={Boolean(auth)}
+        onClose={() => setAccountModalOpen(false)}
+        onGoogleLogin={handleGoogleSignIn}
+        onAccountAuthenticated={(acc) => {
+          setActiveAccount(acc);
+          showToast(
+            lang === "vi"
+              ? `Đã đăng nhập: ${acc.displayName} (${ROLE_META[acc.role].shortVi})`
+              : `Signed in: ${acc.displayName}`,
+          );
+        }}
+        onSignOut={handleSignOut}
+        onOpenAdminPanel={
+          canAccessSection(currentRole, "admin-cms") ? () => setActiveNav("admin-cms") : undefined
+        }
+        onOpenRoasterMode={
+          canOpenRoasterMode(currentRole) ? () => setRoasterModeOpen(true) : undefined
+        }
+      />
+
       <CommandPaletteModal
         open={cmdOpen}
         lang={lang}
@@ -1637,6 +2202,22 @@ export default function App() {
         onClose={() => setCmdOpen(false)}
         onJump={handleDeepJump}
         onOpenSelfOrderPortal={openSelfOrderPortal}
+        onOpenMiniCatalog={() => openMiniCatalogPortal()}
+        onOpenOrderTracker={() => openOrderTrackerPortal()}
+        onOpenRoasterMode={
+          canOpenRoasterMode(currentRole) ? () => setRoasterModeOpen(true) : undefined
+        }
+        onOpenAccountModal={() => setAccountModalOpen(true)}
+        onToggleDarkMode={() => setDarkMode((v) => !v)}
+        onExportCeoPdf={() => {
+          void exportCeoMonthlyReportPdf(persona.name);
+          showToast(lang === "vi" ? "Đang tải Báo Cáo CEO (.PDF)..." : "Downloading CEO PDF...");
+        }}
+        onExportCeoExcel={() => {
+          void exportCeoMonthlyReportExcel();
+          showToast(lang === "vi" ? "Đang tải Sổ Kế Toán (.XLSX)..." : "Downloading Ledger XLSX...");
+        }}
+        onRestoreDailySnapshot={handleRestoreLatestDailySnapshot}
       />
       <OfflineIndicator lang={lang} />
       <SupportChatWidget lang={lang} personaName={persona.name} />

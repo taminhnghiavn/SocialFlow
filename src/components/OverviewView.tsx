@@ -9,7 +9,9 @@ import {
   YAxis,
 } from "recharts";
 import {
+  AlertTriangle,
   ArrowRight,
+  Award,
   Bell,
   CalendarClock,
   CalendarDays,
@@ -18,6 +20,7 @@ import {
   FileText,
   Inbox,
   Palette,
+  Send,
   ShieldCheck,
   Share2,
   TrendingUp,
@@ -33,6 +36,9 @@ import type {
   NavSection,
   ScheduledPost,
 } from "../types/app";
+import { sendHotLeadAlert } from "../utils/hotLeadAlerts";
+import { countVipCustomers, runSmartWatchdogScan } from "../utils/smartAutomationEngine";
+import { CareQueueAndForecastPanel } from "./CareQueueAndForecastPanel";
 
 interface OverviewViewProps {
   lang: Language;
@@ -89,6 +95,36 @@ export function OverviewView({
   const t = TRANSLATIONS[lang].overview;
   const [timeframe, setTimeframe] = useState<"daily" | "weekly" | "monthly">("weekly");
   const [quickTopic, setQuickTopic] = useState("");
+  const [pushingWatchdog, setPushingWatchdog] = useState(false);
+  const [watchdogPushedMsg, setWatchdogPushedMsg] = useState<string | null>(null);
+
+  const watchdogAlerts = runSmartWatchdogScan(fanpages, posts);
+  const vipStats = countVipCustomers();
+
+  const handlePushWatchdogAlerts = async () => {
+    if (watchdogAlerts.length === 0) return;
+    setPushingWatchdog(true);
+    try {
+      const summary = watchdogAlerts
+        .map((a) => `• ${a.titleVi}: ${a.detailVi}`)
+        .join("\n");
+      await sendHotLeadAlert({
+        authorName: "Smart Watchdog 24/7",
+        phone: "ROAR-SYSTEM",
+        intentSummary: summary,
+        postTitle: "Overview Smart Watchdog 24/7",
+        suggestedQuote: "Mở SocialFlow để xử lý ngay.",
+      }).catch(() => undefined);
+      setWatchdogPushedMsg(
+        lang === "vi"
+          ? "Đã gửi báo cáo Smart Watchdog tới kênh cảnh báo Telegram/Zalo."
+          : "Dispatched Smart Watchdog report to Telegram/Zalo webhook.",
+      );
+      window.setTimeout(() => setWatchdogPushedMsg(null), 3200);
+    } finally {
+      setPushingWatchdog(false);
+    }
+  };
 
   const totalDailyViews = fanpages.reduce((sum, p) => sum + p.dailyViews, 0);
   const totalFollowers = fanpages.reduce((sum, p) => sum + p.followers, 0);
@@ -610,6 +646,108 @@ export function OverviewView({
           </div>
         </div>
       </div>
+
+      {/* 1-Click Care Queue Runner, 7-Day Roast Forecast & CEO Monthly Reports */}
+      <CareQueueAndForecastPanel lang={lang} onDeepJump={onDeepJump} />
+
+      {/* Smart Watchdog 24/7 & VIP Loyalty Monitor */}
+      <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <h2 className="text-sm font-bold text-slate-900 inline-flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-600" />
+              <span>
+                {lang === "vi"
+                  ? "Trợ Lý Canh Gác Tự Động (Smart Watchdog 24/7)"
+                  : "24/7 Smart Watchdog Monitor"}
+              </span>
+            </h2>
+            <p className="text-xs text-slate-500">
+              {lang === "vi"
+                ? "Tự động quét tồn nhân xanh/bao bì, công nợ sỉ 15 ngày và Fanpage trống lịch 48 giờ tới."
+                : "Continuously monitors raw bean stock, B2B receivables, and 48h empty fanpage queues."}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-xs font-semibold text-amber-900">
+              <Award className="w-3.5 h-3.5 text-amber-600" />
+              <span>
+                {lang === "vi"
+                  ? `${vipStats.vipCount}/${vipStats.totalUnique} Khách VIP & Thân thiết`
+                  : `${vipStats.vipCount}/${vipStats.totalUnique} VIP Repeat Clients`}
+              </span>
+            </span>
+            {watchdogAlerts.length > 0 && (
+              <button
+                type="button"
+                disabled={pushingWatchdog}
+                onClick={() => void handlePushWatchdogAlerts()}
+                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>
+                  {pushingWatchdog
+                    ? "..."
+                    : lang === "vi"
+                      ? "Đẩy cảnh báo Telegram/Zalo"
+                      : "Push Webhook Alert"}
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {watchdogPushedMsg && (
+          <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-800">
+            {watchdogPushedMsg}
+          </div>
+        )}
+
+        {watchdogAlerts.length > 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {watchdogAlerts.map((al) => (
+              <div
+                key={al.id}
+                className={`p-3.5 rounded-xl border flex flex-col justify-between gap-3 ${
+                  al.severity === "high"
+                    ? "bg-red-50/70 border-red-200"
+                    : "bg-amber-50/70 border-amber-200"
+                }`}
+              >
+                <div className="space-y-1">
+                  <div
+                    className={`text-xs font-bold ${
+                      al.severity === "high" ? "text-red-800" : "text-amber-900"
+                    }`}
+                  >
+                    {lang === "vi" ? al.titleVi : al.titleEn}
+                  </div>
+                  <p className="text-[11px] text-slate-700 leading-relaxed line-clamp-2">
+                    {lang === "vi" ? al.detailVi : al.detailEn}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onDeepJump(al.targetSection, al.targetSubTab)}
+                  className="min-h-[34px] inline-flex items-center justify-center gap-1 px-3 py-1.5 text-xs font-semibold text-slate-900 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg"
+                >
+                  <span>{lang === "vi" ? "Xử lý ngay" : "Resolve now"}</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-800 inline-flex items-center gap-2 w-full">
+            <ShieldCheck className="w-4 h-4 shrink-0" />
+            <span>
+              {lang === "vi"
+                ? "Mọi chỉ số đều xanh: Kho nhân xanh đủ dùng, công nợ đã thu gọn và mọi Fanpage đều đã phủ lịch 48h tới!"
+                : "All systems green: raw beans stocked, receivables clear, and all fanpages scheduled."}
+            </span>
+          </div>
+        )}
+      </section>
     </div>
   );
 }

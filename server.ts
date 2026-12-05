@@ -36,6 +36,20 @@ import {
   verifyCronSecret,
   verifyInboundWebhookSecret,
 } from "./server/autonomousRuntime";
+import {
+  adminCreateMember,
+  adminDeleteMember,
+  adminUpdateMember,
+  claimInitialAdmin,
+  getAuthSystemStatus,
+  listAllMembers,
+  loginMember,
+  registerPublicMember,
+  resolveGoogleEmailProfile,
+  resolveSessionMember,
+  revokeSession,
+  type MemberRole,
+} from "./server/memberAuth";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1737,6 +1751,125 @@ app.post("/api/automation/cron/ack-shipping", (req, res) => {
   }
   const acknowledged = markShippingEventsIngested(ids.slice(0, 100));
   res.json({ acknowledged, runtime: getAutonomousRuntimeStatus() });
+});
+
+// 22. Dual Account Auth (Google ID Role Mapping + Salted Scrypt Member Auth & Admin RBAC)
+app.get("/api/auth/status", (_req, res) => {
+  res.json(getAuthSystemStatus());
+});
+
+app.post("/api/auth/claim-admin", (req, res) => {
+  const { displayName, username, email, password } = (req.body || {}) as Record<string, string>;
+  const result = claimInitialAdmin({ displayName, username, email, password });
+  if (!result.ok) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  res.status(201).json(result);
+});
+
+app.post("/api/auth/login", (req, res) => {
+  const { identifier, password } = (req.body || {}) as Record<string, string>;
+  const result = loginMember({ identifier, password });
+  if (!result.ok) {
+    res.status(401).json({ error: result.error });
+    return;
+  }
+  res.json(result);
+});
+
+app.post("/api/auth/register", (req, res) => {
+  const { displayName, username, email, password } = (req.body || {}) as Record<string, string>;
+  const result = registerPublicMember({ displayName, username, email, password });
+  if (!result.ok) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  res.status(201).json(result);
+});
+
+app.get("/api/auth/me", (req, res) => {
+  const member = resolveSessionMember(req.header("authorization"));
+  if (!member) {
+    res.status(401).json({ error: "Phiên đăng nhập chưa hợp lệ hoặc đã hết hạn." });
+    return;
+  }
+  res.json({ member });
+});
+
+app.post("/api/auth/logout", (req, res) => {
+  revokeSession(req.header("authorization"));
+  res.json({ ok: true });
+});
+
+app.post("/api/auth/google-role", (req, res) => {
+  const { email, displayName } = (req.body || {}) as { email?: string; displayName?: string };
+  if (!email || !email.includes("@")) {
+    res.status(400).json({ error: "Thiếu email Google ID hợp lệ." });
+    return;
+  }
+  const member = resolveGoogleEmailProfile(email, displayName);
+  res.json({ member });
+});
+
+app.get("/api/auth/members", (req, res) => {
+  const caller = resolveSessionMember(req.header("authorization"));
+  if (!caller || caller.role !== "admin") {
+    res.status(403).json({ error: "Chỉ Quản trị viên (Admin) mới có quyền xem danh sách tài khoản." });
+    return;
+  }
+  res.json({ members: listAllMembers() });
+});
+
+app.post("/api/auth/members", (req, res) => {
+  const caller = resolveSessionMember(req.header("authorization"));
+  if (!caller || caller.role !== "admin") {
+    res.status(403).json({ error: "Chỉ Quản trị viên (Admin) mới có quyền tạo thành viên." });
+    return;
+  }
+  const body = (req.body || {}) as {
+    displayName: string;
+    username?: string;
+    email: string;
+    authType: "google" | "member";
+    role: MemberRole;
+    password?: string;
+    assignedPages?: number;
+  };
+  const created = adminCreateMember(body);
+  if (!created.ok) {
+    res.status(400).json({ error: created.error });
+    return;
+  }
+  res.status(201).json({ member: created.member, members: listAllMembers() });
+});
+
+app.patch("/api/auth/members/:id", (req, res) => {
+  const caller = resolveSessionMember(req.header("authorization"));
+  if (!caller || caller.role !== "admin") {
+    res.status(403).json({ error: "Chỉ Quản trị viên (Admin) mới có quyền phân quyền thành viên." });
+    return;
+  }
+  const updated = adminUpdateMember(req.params.id, req.body || {});
+  if (!updated.ok) {
+    res.status(400).json({ error: updated.error });
+    return;
+  }
+  res.json({ member: updated.member, members: listAllMembers() });
+});
+
+app.delete("/api/auth/members/:id", (req, res) => {
+  const caller = resolveSessionMember(req.header("authorization"));
+  if (!caller || caller.role !== "admin") {
+    res.status(403).json({ error: "Chỉ Quản trị viên (Admin) mới có quyền xóa thành viên." });
+    return;
+  }
+  const deleted = adminDeleteMember(req.params.id);
+  if (!deleted.ok) {
+    res.status(400).json({ error: deleted.error });
+    return;
+  }
+  res.json({ ok: true, members: listAllMembers() });
 });
 
 // Always register outbound URL safety validator (active in both Node server & Vercel Serverless)

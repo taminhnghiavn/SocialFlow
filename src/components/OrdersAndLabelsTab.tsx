@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import {
   Award,
   Building2,
@@ -8,10 +8,15 @@ import {
   ExternalLink,
   FileText,
   Flame,
+  Link2,
+  Mic,
+  MicOff,
   PackageCheck,
   Plus,
   Printer,
   QrCode,
+  RotateCcw,
+  Search,
   Tag,
   Trash2,
   TrendingUp,
@@ -21,9 +26,14 @@ import {
 } from "lucide-react";
 import type { ContactLead, Language, PersonaProfile } from "../types/app";
 import { sanitizeRefCode } from "../utils/affiliateProgram";
+import {
+  buildOrderTrackUrl,
+  parseVietnameseVoiceOrder,
+} from "../utils/ceoReportsAndForecast";
 import { apiFetch } from "../utils/localApiRouter";
 import {
   computeOrderNetProfitVnd,
+  exportBatchOrdersPackPdf,
   exportDeliveryNotePdf,
   loadOrders,
   renderRoastDateBagLabelPng,
@@ -33,6 +43,8 @@ import {
   type PaymentStatus,
   type RoarOrderRecord,
 } from "../utils/orderLabelsPdf";
+import { computeCustomerLoyalty } from "../utils/smartAutomationEngine";
+import { broadcastWorkspaceSync } from "../utils/workspaceSync";
 import {
   estimateUnitCostVnd,
   formatVnd,
@@ -138,6 +150,15 @@ export function OrdersAndLabelsTab({
 }: OrdersAndLabelsTabProps) {
   const [orders, setOrders] = useState<RoarOrderRecord[]>(() => loadOrders());
   const [statusFilter, setStatusFilter] = useState<"all" | OrderStatus>("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [dateRangeFilter, setDateRangeFilter] = useState<"all" | "today" | "7d" | "30d">("all");
+  const [deletedOrderUndo, setDeletedOrderUndo] = useState<{
+    order: RoarOrderRecord;
+    index: number;
+  } | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
+  const [voiceListening, setVoiceListening] = useState(false);
+  const [voiceTranscript, setVoiceTranscript] = useState("");
 
   // Bank / VietQR Receiver Config
   const [bankConfig, setBankConfig] = useState<BankVietQrConfig>(() => loadBankVietQrConfig());
@@ -173,6 +194,35 @@ export function OrdersAndLabelsTab({
   } | null>(null);
   const [renderingQrId, setRenderingQrId] = useState<string | null>(null);
   const [dispatchingOrderId, setDispatchingOrderId] = useState<string | null>(null);
+  const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
+  const [batchPrinting, setBatchPrinting] = useState(false);
+
+  const toggleSelectOrder = (id: string) => {
+    setSelectedOrderIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  };
+
+  const handleBatchPrintSelected = async () => {
+    const targets =
+      selectedOrderIds.length > 0
+        ? orders.filter((o) => selectedOrderIds.includes(o.id))
+        : orders.filter((o) => o.status === "pending_roast" || o.status === "packing");
+    const list = targets.length > 0 ? targets : orders;
+    if (list.length === 0) return;
+    setBatchPrinting(true);
+    try {
+      await exportBatchOrdersPackPdf(list);
+      broadcastWorkspaceSync("orders_updated", `Đã xuất gộp PDF cho ${list.length} đơn hàng.`);
+      onFeedback(
+        lang === "vi"
+          ? `Đã xuất 1 file PDF gộp Lệnh Rang + Tem QR + Phiếu Giao cho ${list.length} đơn!`
+          : `Exported 1 unified Batch Print PDF for ${list.length} orders!`,
+      );
+    } finally {
+      setBatchPrinting(false);
+    }
+  };
 
   const selectedProduct = useMemo(
     () => catalog.find((p) => p.sku === selectedSku) ?? catalog[0],
@@ -290,7 +340,106 @@ export function OrdersAndLabelsTab({
   };
 
   const handleDeleteOrder = (id: string) => {
+    const idx = orders.findIndex((o) => o.id === id);
+    if (idx === -1) return;
+    const removed = orders[idx];
     persistOrders(orders.filter((o) => o.id !== id));
+    setDeletedOrderUndo({ order: removed, index: idx });
+    if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+    undoTimerRef.current = window.setTimeout(() => {
+      setDeletedOrderUndo(null);
+    }, 5500);
+  };
+
+  const handleUndoDeleteOrder = () => {
+    if (!deletedOrderUndo) return;
+    if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+    const next = [...orders];
+    next.splice(Math.min(deletedOrderUndo.index, next.length), 0, deletedOrderUndo.order);
+    persistOrders(next);
+    const code = deletedOrderUndo.order.orderCode;
+    setDeletedOrderUndo(null);
+    onFeedback(
+      lang === "vi"
+        ? `Đã khôi phục đơn hàng ${code}!`
+        : `Restored order ${code}!`,
+    );
+  };
+
+  const handleCopyTrackLink = (order: RoarOrderRecord) => {
+    const url = buildOrderTrackUrl(order.orderCode);
+    void navigator.clipboard?.writeText(url);
+    onFeedback(
+      lang === "vi"
+        ? `Đã chép link tra cứu đơn ${order.orderCode} (?track=1) — gửi Zalo cho khách tự xem tiến độ rang & vận đơn!`
+        : `Copied public tracking link for ${order.orderCode}!`,
+    );
+  };
+
+  const handleStartVoiceQuickOrder = () => {
+    type SpeechRecCtor = new () => {
+      lang: string;
+      interimResults: boolean;
+      maxAlternatives: number;
+      onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+      onerror: (() => void) | null;
+      onend: (() => void) | null;
+      start: () => void;
+    };
+    const win = window as unknown as {
+      SpeechRecognition?: SpeechRecCtor;
+      webkitSpeechRecognition?: SpeechRecCtor;
+    };
+    const Rec = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!Rec) {
+      onFeedback(
+        lang === "vi"
+          ? "Trình duyệt hiện tại chưa bật Web Speech API — hãy dùng Chrome/Edge/Safari để đọc đơn bằng giọng nói."
+          : "Web Speech API is not available in this browser — use Chrome, Edge, or Safari.",
+      );
+      return;
+    }
+
+    try {
+      const recognition = new Rec();
+      recognition.lang = "vi-VN";
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
+      setVoiceListening(true);
+      setVoiceTranscript("");
+
+      recognition.onresult = (event) => {
+        const spoken = event.results?.[0]?.[0]?.transcript || "";
+        setVoiceTranscript(spoken);
+        const parsed = parseVietnameseVoiceOrder(spoken, catalog);
+        if (parsed.customerName) setCustomCustomerName(parsed.customerName);
+        if (parsed.phone) setCustomPhone(parsed.phone);
+        if (parsed.address) setShippingAddress(parsed.address);
+        if (parsed.qty) setQty(parsed.qty);
+        if (parsed.sku) setSelectedSku(parsed.sku);
+        if (parsed.grindType) setGrindType(parsed.grindType);
+        if (parsed.pricingTier) setPricingTier(parsed.pricingTier);
+        onFeedback(
+          lang === "vi"
+            ? `Đã điền đơn từ giọng nói: "${spoken}" — kiểm tra nhanh rồi bấm Lưu Đơn Hàng!`
+            : `Filled order from voice: "${spoken}"!`,
+        );
+      };
+      recognition.onerror = () => {
+        setVoiceListening(false);
+        onFeedback(
+          lang === "vi"
+            ? "Không thu được micro — kiểm tra quyền Micro trên trình duyệt và thử lại."
+            : "Microphone capture failed — check browser mic permissions.",
+        );
+      };
+      recognition.onend = () => {
+        setVoiceListening(false);
+      };
+      recognition.start();
+    } catch {
+      setVoiceListening(false);
+    }
   };
 
   const handleGenerateBagLabel = async (order: RoarOrderRecord) => {
@@ -357,8 +506,33 @@ export function OrdersAndLabelsTab({
   ).length;
   const totalUnits = orders.reduce((sum, o) => sum + o.qty, 0);
 
-  const visibleOrders =
-    statusFilter === "all" ? orders : orders.filter((o) => o.status === statusFilter);
+  const visibleOrders = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const now = new Date();
+    const todayIso = now.toISOString().slice(0, 10);
+    const cutoff7d = new Date(now.getTime() - 7 * 86_400_000).toISOString().slice(0, 10);
+    const cutoff30d = new Date(now.getTime() - 30 * 86_400_000).toISOString().slice(0, 10);
+
+    return orders.filter((o) => {
+      if (statusFilter !== "all" && o.status !== statusFilter) return false;
+      if (dateRangeFilter === "today") {
+        const isToday =
+          o.roastDate === todayIso ||
+          o.createdAtLabel.includes("Hôm nay") ||
+          o.createdAtLabel.includes("Today");
+        if (!isToday) return false;
+      } else if (dateRangeFilter === "7d") {
+        if (o.roastDate && o.roastDate < cutoff7d) return false;
+      } else if (dateRangeFilter === "30d") {
+        if (o.roastDate && o.roastDate < cutoff30d) return false;
+      }
+      if (q) {
+        const haystack = `${o.orderCode} ${o.customerName} ${o.customerPhone} ${o.sku} ${o.productName} ${o.batchCode} ${o.trackingCode || ""}`.toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [orders, statusFilter, searchQuery, dateRangeFilter]);
 
   const roastSummary = useMemo(() => consolidateDailyRoastBatches(orders), [orders]);
 
@@ -710,21 +884,64 @@ export function OrdersAndLabelsTab({
           onSubmit={handleCreateOrder}
           className="xl:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-4 self-start"
         >
-          <div>
-            <h2 className="text-sm font-bold text-slate-900 inline-flex items-center gap-2">
-              <PackageCheck className="w-4 h-4 text-blue-600" />
-              <span>
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900 inline-flex items-center gap-2">
+                <PackageCheck className="w-4 h-4 text-blue-600" />
+                <span>
+                  {lang === "vi"
+                    ? "Tạo Đơn Hàng Mới & Gắn Lô Rang"
+                    : "Create Order & Roast Batch"}
+                </span>
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
                 {lang === "vi"
-                  ? "Tạo Đơn Hàng Mới & Gắn Lô Rang"
-                  : "Create Order & Roast Batch"}
+                  ? "Tự động tính chiết khấu sỉ (≥20 giảm 5%, ≥50 giảm 10%) và sinh mã Lô Rang."
+                  : "Auto-calculates volume discounts (20+ 5% off, 50+ 10% off) and generates a Roast Batch ID."}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleStartVoiceQuickOrder}
+              disabled={voiceListening}
+              title={
+                lang === "vi"
+                  ? "Đọc đơn nhanh bằng giọng nói (VD: Anh Hùng 0909123456 giao Quận 3 đặt 15 gói Espresso xay pha máy)"
+                  : "Dictate order in Vietnamese"
+              }
+              className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg whitespace-nowrap shrink-0 transition-colors ${
+                voiceListening
+                  ? "bg-red-600 text-white animate-pulse"
+                  : "bg-blue-50 text-blue-800 hover:bg-blue-100 border border-blue-200"
+              }`}
+            >
+              {voiceListening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+              <span>
+                {voiceListening
+                  ? lang === "vi"
+                    ? "Đang nghe..."
+                    : "Listening..."
+                  : lang === "vi"
+                    ? "Đọc Đơn Giọng Nói"
+                    : "Voice Order"}
               </span>
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              {lang === "vi"
-                ? "Tự động tính chiết khấu sỉ (≥20 giảm 5%, ≥50 giảm 10%) và sinh mã Lô Rang."
-                : "Auto-calculates volume discounts (20+ 5% off, 50+ 10% off) and generates a Roast Batch ID."}
-            </p>
+            </button>
           </div>
+
+          {voiceTranscript && (
+            <div className="p-2.5 rounded-lg bg-blue-50 border border-blue-200 text-[11px] text-blue-900 flex items-center justify-between gap-2">
+              <span className="truncate">
+                <strong>Mic:</strong> &ldquo;{voiceTranscript}&rdquo;
+              </span>
+              <button
+                type="button"
+                onClick={() => setVoiceTranscript("")}
+                className="text-blue-600 hover:text-blue-800 shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
 
           <div className="space-y-3">
             <div>
@@ -919,27 +1136,120 @@ export function OrdersAndLabelsTab({
                 {visibleOrders.length})
               </span>
             </h2>
-            <div className="inline-flex items-center p-1 bg-slate-100 rounded-lg overflow-x-auto max-w-full">
-              {(["all", "pending_roast", "packing", "shipping", "completed"] as const).map((st) => (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={batchPrinting || orders.length === 0}
+                onClick={() => void handleBatchPrintSelected()}
+                className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg whitespace-nowrap"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>
+                  {batchPrinting
+                    ? lang === "vi"
+                      ? "Đang xuất PDF..."
+                      : "Generating..."
+                    : selectedOrderIds.length > 0
+                      ? lang === "vi"
+                        ? `In gộp 1 PDF (${selectedOrderIds.length} đơn chọn)`
+                        : `Batch PDF (${selectedOrderIds.length})`
+                      : lang === "vi"
+                        ? "In gộp 1 PDF (Lệnh rang + Tem QR)"
+                        : "Batch Print 1 PDF"}
+                </span>
+              </button>
+              <div className="inline-flex items-center p-1 bg-slate-100 rounded-lg overflow-x-auto max-w-full">
+                {(["all", "pending_roast", "packing", "shipping", "completed"] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setStatusFilter(st)}
+                    className={`px-2.5 py-1 text-[11px] font-medium rounded-md whitespace-nowrap ${
+                      statusFilter === st ? "bg-white text-slate-900 shadow-xs" : "text-slate-600"
+                    }`}
+                  >
+                    {st === "all"
+                      ? lang === "vi"
+                        ? "Tất cả"
+                        : "All"
+                      : lang === "vi"
+                        ? STATUS_META[st].vi
+                        : STATUS_META[st].en}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Instant Search & Date Range Filter Bar */}
+          <div className="px-5 py-3 border-b border-slate-100 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center gap-2.5">
+            <div className="relative flex-1">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={
+                  lang === "vi"
+                    ? "Tìm mã đơn, tên khách, SĐT, SKU hoặc mã vận đơn..."
+                    : "Search order code, customer, phone, SKU, tracking..."
+                }
+                className="w-full min-h-[36px] pl-8 pr-8 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+              {searchQuery && (
                 <button
-                  key={st}
                   type="button"
-                  onClick={() => setStatusFilter(st)}
+                  onClick={() => setSearchQuery("")}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            <div className="inline-flex items-center p-1 bg-slate-200/70 rounded-lg shrink-0">
+              {(
+                [
+                  { id: "all", vi: "Mọi ngày", en: "All Dates" },
+                  { id: "today", vi: "Hôm nay", en: "Today" },
+                  { id: "7d", vi: "7 ngày", en: "7d" },
+                  { id: "30d", vi: "30 ngày", en: "30d" },
+                ] as const
+              ).map((rng) => (
+                <button
+                  key={rng.id}
+                  type="button"
+                  onClick={() => setDateRangeFilter(rng.id)}
                   className={`px-2.5 py-1 text-[11px] font-medium rounded-md whitespace-nowrap ${
-                    statusFilter === st ? "bg-white text-slate-900 shadow-xs" : "text-slate-600"
+                    dateRangeFilter === rng.id
+                      ? "bg-white text-slate-900 shadow-xs"
+                      : "text-slate-600"
                   }`}
                 >
-                  {st === "all"
-                    ? lang === "vi"
-                      ? "Tất cả"
-                      : "All"
-                    : lang === "vi"
-                      ? STATUS_META[st].vi
-                      : STATUS_META[st].en}
+                  {lang === "vi" ? rng.vi : rng.en}
                 </button>
               ))}
             </div>
           </div>
+
+          {/* 5-Second Undo Delete Banner */}
+          {deletedOrderUndo && (
+            <div className="px-5 py-2.5 bg-slate-900 text-white flex items-center justify-between gap-3 text-xs">
+              <span className="truncate">
+                {lang === "vi"
+                  ? `Đã xóa đơn ${deletedOrderUndo.order.orderCode} (${deletedOrderUndo.order.customerName}).`
+                  : `Deleted order ${deletedOrderUndo.order.orderCode}.`}
+              </span>
+              <button
+                type="button"
+                onClick={handleUndoDeleteOrder}
+                className="min-h-[30px] inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-md whitespace-nowrap shrink-0"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{lang === "vi" ? "Hoàn tác (5s)" : "Undo (5s)"}</span>
+              </button>
+            </div>
+          )}
 
           <div className="divide-y divide-slate-100">
             {visibleOrders.map((order) => {
@@ -947,12 +1257,21 @@ export function OrdersAndLabelsTab({
               const payStatus: PaymentStatus = order.paymentStatus ?? "unpaid";
               const payMeta = PAYMENT_META[payStatus];
               const { netProfitVnd, marginPct } = computeOrderNetProfitVnd(order);
+              const loyalty = computeCustomerLoyalty(order.customerPhone, orders);
+              const isSelected = selectedOrderIds.includes(order.id);
 
               return (
                 <div key={order.id} className="p-4 sm:p-5 space-y-3 hover:bg-slate-50/70">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="space-y-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => toggleSelectOrder(order.id)}
+                          aria-label={`Select ${order.orderCode}`}
+                          className="w-4 h-4 rounded border-slate-300 text-blue-600 cursor-pointer"
+                        />
                         <span className="font-mono text-xs font-bold text-slate-900">
                           {order.orderCode}
                         </span>
@@ -966,6 +1285,13 @@ export function OrdersAndLabelsTab({
                         >
                           {lang === "vi" ? payMeta.vi : payMeta.en}
                         </span>
+                        {loyalty.tier !== "new" && (
+                          <span
+                            className={`px-2 py-0.5 text-[11px] font-semibold rounded border ${loyalty.badgeClass}`}
+                          >
+                            {loyalty.labelVi.split(" (")[0]} (-{loyalty.discountPct}%)
+                          </span>
+                        )}
                         {order.refCode && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-mono font-semibold text-amber-900 bg-amber-50 border border-amber-200 rounded">
                             <Award className="w-3 h-3 text-amber-600" />
@@ -1091,6 +1417,16 @@ export function OrdersAndLabelsTab({
 
                       <button
                         type="button"
+                        onClick={() => handleCopyTrackLink(order)}
+                        title={lang === "vi" ? "Chép link tra cứu đơn công khai (?track=1)" : "Copy public tracking link"}
+                        className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-800 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg whitespace-nowrap"
+                      >
+                        <Link2 className="w-3.5 h-3.5 text-blue-600" />
+                        <span>{lang === "vi" ? "Link Tra Cứu" : "Track Link"}</span>
+                      </button>
+
+                      <button
+                        type="button"
                         onClick={() => void exportDeliveryNotePdf(order, persona.name)}
                         className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg whitespace-nowrap"
                       >
@@ -1193,81 +1529,6 @@ export function OrdersAndLabelsTab({
               >
                 <Download className="w-4 h-4" />
                 <span>{lang === "vi" ? "Tải Tem Dán Túi (.PNG)" : "Download Bag Label (.PNG)"}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-      {/* Live VietQR Payment Modal */}
-      {vietQrModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs"
-          onClick={() => setVietQrModal(null)}
-        >
-          <div
-            className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <CreditCard className="w-4 h-4 text-emerald-600" />
-                <span className="text-sm font-bold text-slate-900">
-                  VietQR NAPAS 247 — {vietQrModal.order.orderCode}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setVietQrModal(null)}
-                className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center text-slate-500 hover:text-slate-900 rounded-lg"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-5 flex flex-col items-center gap-3 text-center bg-slate-50">
-              <img
-                src={vietQrModal.dataUrl}
-                alt={`VietQR ${vietQrModal.order.orderCode}`}
-                className="w-60 h-60 rounded-xl border border-slate-200 bg-white p-2 shadow-sm"
-              />
-              <div className="space-y-1 text-xs">
-                <div className="text-lg font-bold font-mono text-emerald-700">
-                  {formatVnd(vietQrModal.order.totalVnd)}
-                </div>
-                <div className="font-semibold text-slate-900">
-                  {vietQrModal.bankName} · <span className="font-mono">{vietQrModal.accountNo}</span>
-                </div>
-                <div className="text-slate-600">{vietQrModal.accountName}</div>
-                <div className="text-[11px] font-mono text-blue-700 bg-blue-50 px-2.5 py-1 rounded border border-blue-200">
-                  ND: {vietQrModal.description}
-                </div>
-              </div>
-            </div>
-
-            <div className="px-5 py-4 bg-white border-t border-slate-200 flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  handleChangePaymentStatus(vietQrModal.order.id, "paid");
-                  setVietQrModal(null);
-                  onFeedback(
-                    lang === "vi"
-                      ? `Đã đánh dấu đơn ${vietQrModal.order.orderCode} "Đã thu đủ tiền"!`
-                      : `Marked ${vietQrModal.order.orderCode} as Paid in Full!`,
-                  );
-                }}
-                className="min-h-[40px] flex-1 inline-flex items-center justify-center gap-1.5 px-3 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>{lang === "vi" ? "Xác nhận Đã Thu Tiền" : "Mark Paid"}</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleDownloadVietQrPng}
-                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg whitespace-nowrap"
-              >
-                <Download className="w-4 h-4" />
-                <span>.PNG</span>
               </button>
             </div>
           </div>

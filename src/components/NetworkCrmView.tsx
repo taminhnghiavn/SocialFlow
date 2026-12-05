@@ -48,6 +48,7 @@ import {
 import { AffiliatesCommissionTab } from "./AffiliatesCommissionTab";
 import { B2BQuotationBuilder } from "./B2BQuotationBuilder";
 import { B2BSalesKanbanTab } from "./B2BSalesKanbanTab";
+import { CogsPricingCalculator } from "./CogsPricingCalculator";
 import { GoogleSheetsSyncModal } from "./GoogleSheetsSyncModal";
 import { OrdersAndLabelsTab } from "./OrdersAndLabelsTab";
 import { SupplyAndRecurringTab } from "./SupplyAndRecurringTab";
@@ -1664,6 +1665,30 @@ export function NetworkCrmView({
               </div>
             )}
           </div>
+
+          <CogsPricingCalculator
+            lang={lang}
+            catalog={catalog}
+            onApplyPricingToSku={(productId, pricing) => {
+              updateCatalogState(
+                catalog.map((item) =>
+                  item.id === productId
+                    ? {
+                        ...item,
+                        unitCostVnd: pricing.unitCostVnd,
+                        retailPriceVnd: pricing.retailPriceVnd,
+                        wholesalePriceVnd: pricing.wholesalePriceVnd,
+                      }
+                    : item,
+                ),
+              );
+              setImportFeedback(
+                lang === "vi"
+                  ? "Đã áp dụng giá vốn COGS & giá sỉ/lẻ mới vào Kho SKU."
+                  : "Applied updated COGS and retail/wholesale pricing to SKU.",
+              );
+            }}
+          />
 
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
             {/* Left: Quick Add SKU Form */}

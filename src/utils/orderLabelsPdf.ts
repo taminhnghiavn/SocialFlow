@@ -400,3 +400,173 @@ export async function renderRoastDateBagLabelPng(order: RoarOrderRecord): Promis
 
   return canvas.toDataURL("image/png");
 }
+
+// Unified 1-File Batch Print PDF: Page 1 Roast Batch Summary + Following Pages Order Delivery & QR Labels
+export async function exportBatchOrdersPackPdf(
+  orders: RoarOrderRecord[],
+  options?: { hidePrices?: boolean },
+): Promise<void> {
+  if (!orders.length) return;
+  const hidePrices = Boolean(options?.hidePrices);
+  const { jsPDF: JsPdfCtor } = await import("jspdf");
+  const doc = new JsPdfCtor({ orientation: "portrait", unit: "mm", format: "a4" });
+  const today = new Date().toISOString().slice(0, 10);
+
+  // PAGE 1: Consolidated Roast Batch & Grind Summary Sheet
+  doc.setFillColor(15, 23, 42);
+  doc.rect(0, 0, 210, 28, "F");
+  doc.setTextColor(251, 191, 36);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(16);
+  doc.text("ROAR COFFEE - LENH RANG & IN GOP HANG LOAT", 14, 13);
+  doc.setTextColor(226, 232, 240);
+  doc.setFontSize(9);
+  doc.setFont("helvetica", "normal");
+  doc.text(
+    `Ngay in: ${today}  |  Tong so don: ${orders.length}  |  www.roarcoffee.vn`,
+    14,
+    21,
+  );
+
+  // Consolidate by SKU + Grind
+  const skuMap = new Map<string, { sku: string; name: string; grind: string; qty: number; unit: string }>();
+  for (const o of orders) {
+    const key = `${o.sku}__${o.grindType}`;
+    const prev = skuMap.get(key);
+    if (prev) {
+      prev.qty += o.qty;
+    } else {
+      skuMap.set(key, {
+        sku: o.sku,
+        name: stripDiacritics(o.productName),
+        grind: stripDiacritics(o.grindType),
+        qty: o.qty,
+        unit: stripDiacritics(o.unit),
+      });
+    }
+  }
+
+  let y = 38;
+  doc.setTextColor(15, 23, 42);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(11);
+  doc.text("1. TONG HOP ME RANG & COI XAY HOM NAY", 14, y);
+  y += 6;
+
+  doc.setFillColor(241, 245, 249);
+  doc.rect(14, y, 182, 8, "F");
+  doc.setFontSize(9);
+  doc.text("SKU", 16, y + 5.5);
+  doc.text("San pham", 48, y + 5.5);
+  doc.text("Muc xay", 122, y + 5.5);
+  doc.text("So luong", 172, y + 5.5);
+  y += 12;
+
+  doc.setFont("helvetica", "normal");
+  for (const row of skuMap.values()) {
+    if (y > 265) {
+      doc.addPage();
+      y = 20;
+    }
+    doc.text(row.sku.slice(0, 16), 16, y);
+    doc.text(row.name.slice(0, 38), 48, y);
+    doc.text(row.grind.slice(0, 24), 122, y);
+    doc.setFont("helvetica", "bold");
+    doc.text(`${row.qty} ${row.unit}`, 172, y);
+    doc.setFont("helvetica", "normal");
+    doc.setDrawColor(226, 232, 240);
+    doc.line(14, y + 2.5, 196, y + 2.5);
+    y += 8;
+  }
+
+  y += 6;
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(11);
+  doc.text("2. DANH SACH DON TRONG DOT IN", 14, y);
+  y += 7;
+  doc.setFontSize(9);
+  doc.setFont("helvetica", "normal");
+  for (const o of orders) {
+    if (y > 272) {
+      doc.addPage();
+      y = 20;
+    }
+    const priceSuffix = hidePrices ? "" : `  |  ${stripDiacritics(formatVnd(o.totalVnd))}`;
+    doc.text(
+      `[ ] ${o.orderCode} - ${stripDiacritics(o.customerName)} (${o.customerPhone}) - ${o.qty}x ${o.sku}${priceSuffix}`,
+      14,
+      y,
+    );
+    y += 6;
+  }
+
+  // SUBSEQUENT PAGES: 1 Page per Order (Delivery Note + Embedded Scannable QR Bag Label)
+  for (const order of orders) {
+    doc.addPage();
+    doc.setFillColor(15, 23, 42);
+    doc.rect(0, 0, 210, 22, "F");
+    doc.setTextColor(251, 191, 36);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(14);
+    doc.text(`PHIEU DONG GOI & TEM QR — ${order.orderCode}`, 14, 14);
+
+    doc.setTextColor(15, 23, 42);
+    doc.setFontSize(10);
+    let oy = 34;
+    const lines: [string, string][] = [
+      ["Nguoi nhan:", `${stripDiacritics(order.customerName)} (${order.customerPhone})`],
+      ["Dia chi giao:", stripDiacritics(order.shippingAddress)],
+      ["San pham:", `${order.sku} - ${stripDiacritics(order.productName)}`],
+      ["So luong & Xay:", `${order.qty} ${stripDiacritics(order.unit)}  |  ${stripDiacritics(order.grindType)}`],
+      ["Ngay rang / Lo:", `${order.roastDate}  |  ${order.batchCode}`],
+    ];
+    if (!hidePrices) {
+      lines.push(["Tong thanh toan:", stripDiacritics(formatVnd(order.totalVnd))]);
+    }
+    if (order.trackingCode) {
+      lines.push(["Van don:", `${order.carrier || "GHTK"} - ${order.trackingCode}`]);
+    }
+
+    for (const [k, v] of lines) {
+      doc.setFont("helvetica", "bold");
+      doc.text(k, 14, oy);
+      doc.setFont("helvetica", "normal");
+      doc.text(v.slice(0, 74), 52, oy);
+      oy += 8;
+    }
+
+    // Generate & embed QR reorder code cleanly
+    const qrUrl = buildSelfOrderPortalUrl({
+      sku: order.sku,
+      lot: order.batchCode,
+      refCode: order.refCode,
+    });
+    const qrDataUrl = await QRCode.toDataURL(qrUrl, {
+      width: 240,
+      margin: 1,
+      color: { dark: "#0F172A", light: "#FFFFFF" },
+    });
+
+    const boxY = oy + 8;
+    doc.setDrawColor(148, 163, 184);
+    doc.roundedRect(14, boxY, 182, 74, 3, 3);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(12);
+    doc.text("TEM DAN TUI CA PHE RANG MOC — ROAR COFFEE", 20, boxY + 12);
+    doc.setFontSize(10);
+    doc.setFont("helvetica", "normal");
+    doc.text(`San pham: ${stripDiacritics(order.productName).slice(0, 44)}`, 20, boxY + 23);
+    doc.text(`Ngay rang (Roast Date): ${order.roastDate}`, 20, boxY + 32);
+    doc.text(`Ma lo (Lot): ${order.batchCode}`, 20, boxY + 41);
+    doc.text(`Muc xay: ${stripDiacritics(order.grindType)}`, 20, boxY + 50);
+    doc.text("Bao quan noi kho rao, ngon nhat trong 45 ngay sau khi rang.", 20, boxY + 61);
+
+    doc.addImage(qrDataUrl, "PNG", 142, boxY + 10, 48, 48);
+    doc.setFontSize(8);
+    doc.setFont("helvetica", "bold");
+    doc.text("QUET QR DAT LAI", 150, boxY + 64);
+  }
+
+  doc.save(`ROAR-BATCH-PRINT-${today}-${orders.length}don.pdf`);
+}
+

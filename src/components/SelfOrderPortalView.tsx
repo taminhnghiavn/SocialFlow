@@ -26,6 +26,10 @@ import {
   loadProductCatalog,
   saveProductCatalog,
 } from "../utils/productCatalog";
+import {
+  computeCustomerLoyalty,
+  runOrderClosedLoopPipeline,
+} from "../utils/smartAutomationEngine";
 import { renderVietQrDataUrl, type BankVietQrConfig } from "../utils/vietQrGenerator";
 
 interface SelfOrderPortalViewProps {
@@ -84,6 +88,8 @@ export function SelfOrderPortalView({
     [catalog, selectedSku],
   );
 
+  const loyalty = useMemo(() => computeCustomerLoyalty(phone), [phone]);
+
   const pricing = useMemo(() => {
     const isWholesale = qty >= 10;
     const unitPrice = activeProduct
@@ -91,10 +97,12 @@ export function SelfOrderPortalView({
         ? activeProduct.wholesalePriceVnd
         : activeProduct.retailPriceVnd
       : 195000;
-    const discountPct = qty >= 50 ? 10 : qty >= 20 ? 5 : 0;
+    const volumeDiscountPct = qty >= 50 ? 10 : qty >= 20 ? 5 : 0;
+    const vipDiscountPct = loyalty.discountPct;
+    const discountPct = Math.min(20, volumeDiscountPct + vipDiscountPct);
     const totalVnd = Math.round(unitPrice * qty * (1 - discountPct / 100));
-    return { isWholesale, unitPrice, discountPct, totalVnd };
-  }, [activeProduct, qty]);
+    return { isWholesale, unitPrice, volumeDiscountPct, vipDiscountPct, discountPct, totalVnd };
+  }, [activeProduct, qty, loyalty.discountPct]);
 
   const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -174,6 +182,7 @@ export function SelfOrderPortalView({
 
       const existingOrders = loadOrders();
       saveOrders([newOrder, ...existingOrders]);
+      runOrderClosedLoopPipeline(newOrder);
       onOrderCreated?.(newOrder);
 
       // 3. Render instant offline NAPAS VietQR for 5-second payment
@@ -337,6 +346,14 @@ export function SelfOrderPortalView({
                       </span>
                     </div>
                   )}
+                  <div className="pt-2 border-t border-slate-200 flex items-center justify-between gap-2">
+                    <span className="text-slate-600">
+                      {lang === "vi" ? "Hạng thành viên & Mã tái đặt:" : "VIP Tier & Reorder Code:"}
+                    </span>
+                    <span className="font-mono font-bold text-amber-800">
+                      {loyalty.labelVi.split(" (")[0]} · {loyalty.promoCode}
+                    </span>
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap gap-2 pt-2">
@@ -490,6 +507,19 @@ export function SelfOrderPortalView({
                     className="w-full min-h-[42px] px-3.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white"
                   />
                 </div>
+                {phone.replace(/[^0-9]/g, "").length >= 8 && (
+                  <div
+                    className={`p-2.5 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-1.5 ${loyalty.badgeClass}`}
+                  >
+                    <span className="font-bold">
+                      {lang === "vi" ? loyalty.labelVi : loyalty.labelEn}
+                      {loyalty.discountPct > 0
+                        ? ` · ${lang === "vi" ? "Tự động giảm thêm" : "Auto extra"} -${loyalty.discountPct}%`
+                        : ""}
+                    </span>
+                    <span className="text-[11px] opacity-85">{loyalty.nextTierHintVi}</span>
+                  </div>
+                )}
                 <input
                   type="text"
                   value={address}

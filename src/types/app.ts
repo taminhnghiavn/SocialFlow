@@ -12,7 +12,7 @@ export type NavSection =
 
 export type SocialPlatform = "facebook" | "tiktok" | "instagram" | "youtube" | "threads" | "group";
 
-export type UserRole = "admin" | "manager" | "editor" | "viewer";
+export type UserRole = "admin" | "manager" | "editor" | "roaster" | "viewer";
 
 export interface FanpageAccount {
   id: string;
@@ -85,10 +85,15 @@ export interface CmsAuditLog {
 export interface TeamMember {
   id: string;
   displayName: string;
+  username?: string;
+  email?: string;
+  authType?: "google" | "member";
   role: UserRole;
+  status?: "active" | "suspended";
   twoFactorEnabled: boolean;
   assignedPages: number;
   lastActive: string;
+  createdAt?: string;
 }
 
 export interface PersonaProfile {

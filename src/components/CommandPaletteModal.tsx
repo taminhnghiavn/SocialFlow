@@ -3,9 +3,13 @@ import {
   ArrowRight,
   Award,
   BarChart3,
+  Calculator,
   CalendarDays,
+  FileSpreadsheet,
   FileText,
+  Flame,
   FlaskConical,
+  History,
   Inbox,
   Kanban,
   Package,
@@ -16,7 +20,10 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
+  Store,
+  Truck,
   User,
+  UserCog,
   X,
 } from "lucide-react";
 import type { ContactLead, FanpageAccount, Language, NavSection, ScheduledPost } from "../types/app";
@@ -31,6 +38,14 @@ interface CommandPaletteModalProps {
   onClose: () => void;
   onJump: (section: NavSection, subTab?: string) => void;
   onOpenSelfOrderPortal?: (params?: { sku?: string; refCode?: string }) => void;
+  onOpenMiniCatalog?: () => void;
+  onOpenOrderTracker?: () => void;
+  onOpenRoasterMode?: () => void;
+  onOpenAccountModal?: () => void;
+  onToggleDarkMode?: () => void;
+  onExportCeoPdf?: () => void;
+  onExportCeoExcel?: () => void;
+  onRestoreDailySnapshot?: () => void;
 }
 
 interface CommandItem {
@@ -52,6 +67,14 @@ export function CommandPaletteModal({
   onClose,
   onJump,
   onOpenSelfOrderPortal,
+  onOpenMiniCatalog,
+  onOpenOrderTracker,
+  onOpenRoasterMode,
+  onOpenAccountModal,
+  onToggleDarkMode,
+  onExportCeoPdf,
+  onExportCeoExcel,
+  onRestoreDailySnapshot,
 }: CommandPaletteModalProps) {
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -158,6 +181,170 @@ export function CommandPaletteModal({
         keywords: "ctv affiliate hoa hong gioi thieu barista ref qr csv doi soat",
         icon: Award,
         action: () => go("network-crm", "affiliates"),
+      },
+      ...(onOpenMiniCatalog
+        ? [
+            {
+              id: "tool-mini-catalog",
+              group: lang === "vi" ? "Công cụ nhanh" : "Quick Tools",
+              title:
+                lang === "vi"
+                  ? "Mở Trang Mini-Catalog Bio Link Công Khai (?catalog=1)"
+                  : "Open Public Bio Link Mini-Catalog (?catalog=1)",
+              subtitle: "Gắn Bio TikTok/Facebook/Zalo · Hiện đủ SKU, giá sỉ/lẻ & 1 chạm đặt ngay",
+              keywords: "mini catalog bio link storefront menu san pham ban hang tiktok zalo",
+              icon: Store,
+              action: () => {
+                onClose();
+                onOpenMiniCatalog();
+              },
+            },
+          ]
+        : []),
+      ...(onOpenRoasterMode
+        ? [
+            {
+              id: "tool-roaster-mobile",
+              group: lang === "vi" ? "Công cụ nhanh" : "Quick Tools",
+              title:
+                lang === "vi"
+                  ? "Mở Giao Diện Xưởng Rang & Đóng Gói (Mobile Staff Mode)"
+                  : "Open Roastery & Packing Mobile Mode",
+              subtitle: "Màn hình tối giản cho thợ rang: mẻ rang kg, in Tem QR, đẩy GHTK (ẩn doanh thu)",
+              keywords: "xuong rang dong goi roaster mobile nhan vien staff an doanh thu",
+              icon: Flame,
+              action: () => {
+                onClose();
+                onOpenRoasterMode();
+              },
+            },
+          ]
+        : []),
+      ...(onOpenOrderTracker
+        ? [
+            {
+              id: "tool-order-tracker",
+              group: lang === "vi" ? "Công cụ nhanh" : "Quick Tools",
+              title:
+                lang === "vi"
+                  ? "Mở Cổng Tra Cứu Đơn Hàng & Lô Rang (?track=1)"
+                  : "Open Public Order & Roast Tracker (?track=1)",
+              subtitle: "Khách tự nhập SĐT/mã đơn xem tiến độ rang, mã vận đơn & hướng dẫn pha chế",
+              keywords: "tra cuu don hang track van don lo rang ghtk ghn huong dan pha",
+              icon: Truck,
+              action: () => {
+                onClose();
+                onOpenOrderTracker();
+              },
+            },
+          ]
+        : []),
+      ...(onExportCeoPdf
+        ? [
+            {
+              id: "tool-ceo-pdf",
+              group: lang === "vi" ? "Công cụ nhanh" : "Quick Tools",
+              title:
+                lang === "vi"
+                  ? "Xuất Báo Cáo Điều Hành Tháng CEO (.PDF)"
+                  : "Export CEO Monthly Executive Report (.PDF)",
+              subtitle: "Tổng hợp Doanh thu, Lãi ròng COGS, Công nợ, Top SKU, Khách VIP & Hoa hồng CTV",
+              keywords: "bao cao ceo thang pdf doanh thu lai rong cong no cogs",
+              icon: FileText,
+              action: () => {
+                onClose();
+                onExportCeoPdf();
+              },
+            },
+          ]
+        : []),
+      ...(onExportCeoExcel
+        ? [
+            {
+              id: "tool-ceo-excel",
+              group: lang === "vi" ? "Công cụ nhanh" : "Quick Tools",
+              title:
+                lang === "vi"
+                  ? "Xuất Sổ Kế Toán & Công Nợ Đa Sheet (.XLSX)"
+                  : "Export Multi-Sheet Accounting Ledger (.XLSX)",
+              subtitle: "File Excel gồm TongQuan_CEO, SoDonHang, KhachVIP & HoaHong_CTV (0đ offline)",
+              keywords: "excel xlsx ke toan so don hang cong no ctv bao cao",
+              icon: FileSpreadsheet,
+              action: () => {
+                onClose();
+                onExportCeoExcel();
+              },
+            },
+          ]
+        : []),
+      ...(onRestoreDailySnapshot
+        ? [
+            {
+              id: "tool-restore-snapshot",
+              group: lang === "vi" ? "Công cụ nhanh" : "Quick Tools",
+              title:
+                lang === "vi"
+                  ? "Khôi Phục Bản Chụp Tự Động Hôm Nay (Daily Snapshot)"
+                  : "Restore Latest Daily Auto-Snapshot",
+              subtitle: "Hoàn nguyên an toàn dữ liệu đơn hàng, lịch đăng & CRM nếu lỡ thao tác nhầm",
+              keywords: "khoi phuc snapshot ban chup tu dong sao luu backup hoan tac",
+              icon: History,
+              action: () => {
+                onClose();
+                onRestoreDailySnapshot();
+              },
+            },
+          ]
+        : []),
+      ...(onToggleDarkMode
+        ? [
+            {
+              id: "tool-dark-mode",
+              group: lang === "vi" ? "Công cụ nhanh" : "Quick Tools",
+              title:
+                lang === "vi"
+                  ? "Bật / Tắt Chế Độ Giao Diện Tối (Dark Mode)"
+                  : "Toggle Dark / Light Theme",
+              subtitle: "Giao diện dịu mắt cho nhân sự trực page & xưởng rang buổi tối",
+              keywords: "dark mode toi sang giao dien theme ban dem",
+              icon: Sparkles,
+              action: () => {
+                onClose();
+                onToggleDarkMode();
+              },
+            },
+          ]
+        : []),
+      ...(onOpenAccountModal
+        ? [
+            {
+              id: "tool-account-rbac",
+              group: lang === "vi" ? "Công cụ nhanh" : "Quick Tools",
+              title:
+                lang === "vi"
+                  ? "Chuyển Tài Khoản (Google ID / Thành viên) & Phân Quyền"
+                  : "Switch Account (Google ID / Member) & RBAC",
+              subtitle: "Đăng nhập Google ID, tài khoản Thành viên hoặc khởi tạo Quản trị viên",
+              keywords: "tai khoan dang nhap google id thanh vien phan quyen rbac admin",
+              icon: UserCog,
+              action: () => {
+                onClose();
+                onOpenAccountModal();
+              },
+            },
+          ]
+        : []),
+      {
+        id: "tool-cogs-calc",
+        group: lang === "vi" ? "Công cụ nhanh" : "Quick Tools",
+        title:
+          lang === "vi"
+            ? "Máy Tính Giá Vốn COGS & Định Giá Sỉ/Lẻ Theo Mẻ Rang"
+            : "COGS & Margin Pricing Calculator",
+        subtitle: "CRM & Báo Giá → Kho & PDF · Hao hụt rang 18%, bao bì, CTV & áp dụng 1 chạm",
+        keywords: "cogs gia von dinh gia si le bien lai hao hut rang 18%",
+        icon: Calculator,
+        action: () => go("network-crm", "catalog"),
       },
       ...(onOpenSelfOrderPortal
         ? [
@@ -284,7 +471,23 @@ export function CommandPaletteModal({
     }));
 
     return [...tools, ...catalogItems, ...contactItems, ...pageItems, ...postItems];
-  }, [lang, contacts, fanpages, posts, onClose, onJump, onOpenSelfOrderPortal]);
+  }, [
+    lang,
+    contacts,
+    fanpages,
+    posts,
+    onClose,
+    onJump,
+    onOpenSelfOrderPortal,
+    onOpenMiniCatalog,
+    onOpenOrderTracker,
+    onOpenRoasterMode,
+    onOpenAccountModal,
+    onToggleDarkMode,
+    onExportCeoPdf,
+    onExportCeoExcel,
+    onRestoreDailySnapshot,
+  ]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
