@@ -173,6 +173,14 @@ export function OverviewView({
           )}
           <button
             type="button"
+            onClick={() => onDeepJump("connections")}
+            className="min-h-[44px] px-3.5 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 rounded-xl inline-flex items-center gap-2 text-xs font-semibold transition-colors whitespace-nowrap"
+          >
+            <Share2 className="w-4 h-4 text-blue-600 shrink-0" />
+            <span>{lang === "vi" ? "Kết nối MXH" : "Social Hub"}</span>
+          </button>
+          <button
+            type="button"
             onClick={() => onDeepJump("automation", "full-funnel")}
             className="min-h-[44px] px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl inline-flex items-center gap-2 text-xs font-semibold transition-colors active:scale-[0.99] whitespace-nowrap"
           >

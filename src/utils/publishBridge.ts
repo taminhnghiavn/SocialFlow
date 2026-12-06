@@ -1,5 +1,6 @@
 import type { ScheduledPost } from "../types/app";
 import { apiFetch } from "./localApiRouter";
+import { loadSocialConnections } from "./socialConnectionsStore";
 
 const WEBHOOK_STORAGE_KEY = "socialflow_auto_webhook_v1";
 
@@ -115,6 +116,32 @@ export async function dispatchLivePublish(post: ScheduledPost): Promise<{
 }> {
   const cfg = getAutoPublishConfig();
   const fb = getInMemoryFacebookBridge();
+  const connections = loadSocialConnections();
+  const matchedChannel =
+    connections.find(
+      (c) =>
+        c.name.trim().toLowerCase() === post.targetPage.trim().toLowerCase() ||
+        (c.platform === post.platform && c.autoPublish && c.webhookUrl.trim()),
+    ) || connections.find((c) => c.platform === post.platform);
+
+  const enrichedParts = [post.content.trim()];
+  if (matchedChannel?.defaultFooter?.trim() && !post.content.includes(matchedChannel.defaultFooter.trim())) {
+    enrichedParts.push(matchedChannel.defaultFooter.trim());
+  }
+  if (matchedChannel?.autoAppendUtm && cfg.defaultWebsiteUrl && !post.content.includes("utm_source=")) {
+    const utm = buildUtmUrl({
+      baseUrl: cfg.defaultWebsiteUrl,
+      source: post.platform,
+      medium: matchedChannel.handle || post.targetPage,
+      campaign: "socialflow_auto",
+    });
+    enrichedParts.push(`👉 ${utm}`);
+  }
+  if (matchedChannel?.defaultHashtags?.trim() && !post.content.includes(matchedChannel.defaultHashtags.split(" ")[0])) {
+    enrichedParts.push(matchedChannel.defaultHashtags.trim());
+  }
+  const finalContent = enrichedParts.filter(Boolean).join("\n\n");
+
   const notes: string[] = [];
   let anyExternal = false;
   let allOk = true;
@@ -129,7 +156,7 @@ export async function dispatchLivePublish(post: ScheduledPost): Promise<{
         body: JSON.stringify({
           pageId: fb.pageId,
           pageAccessToken: fb.pageAccessToken,
-          message: `${post.title}\n\n${post.content}`,
+          message: `${post.title}\n\n${finalContent}`,
         }),
       });
       const data = await res.json();
@@ -145,8 +172,58 @@ export async function dispatchLivePublish(post: ScheduledPost): Promise<{
     }
   }
 
-  // 2. Auto-dispatch HTTPS Webhook (Make / Zapier / n8n / Telegram) if configured
-  if (cfg.autoDispatchWebhook && cfg.webhookUrl.trim()) {
+  // 2. Per-channel dedicated Webhook (configured in Kết nối MXH)
+  const channelWebhook =
+    matchedChannel?.connectionMode === "webhook" && matchedChannel.webhookUrl.trim()
+      ? matchedChannel.webhookUrl.trim()
+      : "";
+
+  if (channelWebhook) {
+    anyExternal = true;
+    try {
+      const res = await apiFetch("/api/webhooks/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: channelWebhook,
+          event: `social.${post.platform}.published`,
+          channel: {
+            id: matchedChannel?.id,
+            name: matchedChannel?.name,
+            handle: matchedChannel?.handle,
+            externalId: matchedChannel?.externalId,
+            profileUrl: matchedChannel?.profileUrl,
+          },
+          payload: {
+            postId: post.id,
+            title: post.title,
+            content: finalContent,
+            platform: post.platform,
+            targetPage: post.targetPage,
+            scheduledAt: post.scheduledAt,
+            crossSharePages: post.crossSharePages,
+          },
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.delivered) {
+        notes.push(`Kênh ${matchedChannel?.name}: Webhook OK (HTTP ${data.statusCode || 200})`);
+      } else {
+        allOk = false;
+        notes.push(`Kênh ${matchedChannel?.name}: Lỗi (${data.error || `HTTP ${data.statusCode}`})`);
+      }
+    } catch {
+      allOk = false;
+      notes.push(`Kênh ${matchedChannel?.name}: Không kết nối được Webhook`);
+    }
+  }
+
+  // 3. Auto-dispatch Global HTTPS Webhook (Make / Zapier / n8n / Telegram) if configured and different from channel webhook
+  if (
+    cfg.autoDispatchWebhook &&
+    cfg.webhookUrl.trim() &&
+    cfg.webhookUrl.trim() !== channelWebhook
+  ) {
     anyExternal = true;
     try {
       const res = await apiFetch("/api/webhooks/test", {
@@ -158,7 +235,7 @@ export async function dispatchLivePublish(post: ScheduledPost): Promise<{
           payload: {
             postId: post.id,
             title: post.title,
-            content: post.content,
+            content: finalContent,
             platform: post.platform,
             targetPage: post.targetPage,
             scheduledAt: post.scheduledAt,
@@ -168,21 +245,21 @@ export async function dispatchLivePublish(post: ScheduledPost): Promise<{
       });
       const data = await res.json();
       if (res.ok && data.delivered) {
-        notes.push(`Webhook gửi thành công (HTTP ${data.statusCode})`);
+        notes.push(`Webhook tổng OK (HTTP ${data.statusCode})`);
       } else {
         allOk = false;
-        notes.push(`Webhook lỗi (${data.error || `HTTP ${data.statusCode}`})`);
+        notes.push(`Webhook tổng lỗi (${data.error || `HTTP ${data.statusCode}`})`);
       }
     } catch {
       allOk = false;
-      notes.push("Webhook: Không thể kết nối endpoint");
+      notes.push("Webhook tổng: Không thể kết nối endpoint");
     }
   }
 
   if (!anyExternal) {
     return {
       channelSummary:
-        "Đã đánh dấu Đăng thành công trong SocialFlow (kết nối Facebook Page Token hoặc Make/Zapier Webhook trong mục Bảo mật & Đám mây để tự đẩy bài thật ra Fanpage).",
+        "Đã đánh dấu Đăng thành công trong SocialFlow (mở mục Kết nối MXH để gắn Webhook Make/n8n/Zapier cho từng trang mạng để tự đẩy bài thật).",
       externalOk: true,
     };
   }

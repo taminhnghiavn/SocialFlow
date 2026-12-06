@@ -88,7 +88,7 @@ export const ROLE_META: Record<
 export function canAccessSection(role: UserRole, section: NavSection): boolean {
   if (role === "admin") return true;
   if (role === "manager") return section !== "security-cloud";
-  if (role === "editor") return ["overview", "ai-studio", "scheduler"].includes(section);
+  if (role === "editor") return ["overview", "ai-studio", "scheduler", "connections"].includes(section);
   if (role === "roaster") return false; // Roasters stay in dedicated mobile Roastery screen
   return ["overview", "analytics"].includes(section);
 }

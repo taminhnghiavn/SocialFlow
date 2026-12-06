@@ -26,6 +26,7 @@ import {
   Flame,
   Globe,
   LayoutDashboard,
+  Link2,
   LogIn,
   LogOut,
   Menu,
@@ -93,6 +94,11 @@ const SelfOrderPortalView = lazy(() =>
     default: m.SelfOrderPortalView,
   })),
 );
+const SocialConnectionsView = lazy(() =>
+  import("./components/SocialConnectionsView").then((m) => ({
+    default: m.SocialConnectionsView,
+  })),
+);
 
 // Hover-triggered chunk prefetch map so switching tabs feels 0ms instant
 const PREFETCH_LOADERS: Record<NavSection, () => Promise<unknown>> = {
@@ -100,6 +106,7 @@ const PREFETCH_LOADERS: Record<NavSection, () => Promise<unknown>> = {
   automation: () => import("./components/AutomationView"),
   "ai-studio": () => import("./components/AiStudioView"),
   scheduler: () => import("./components/SchedulerView"),
+  connections: () => import("./components/SocialConnectionsView"),
   "network-crm": () => import("./components/NetworkCrmView"),
   analytics: () => import("./components/AnalyticsView"),
   "security-cloud": () => import("./components/SecurityCloudView"),
@@ -179,9 +186,34 @@ import type {
 
 const STORAGE_KEY = "socialflow_workspace_v1";
 
+let docIdCounter = 0;
+
 function sanitizeId(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
 }
+
+function createUniqueDocId(prefix: string): string {
+  docIdCounter = (docIdCounter + 1) % 100000;
+  const rand = Math.random().toString(36).slice(2, 7);
+  return sanitizeId(`${prefix}_${Date.now()}_${docIdCounter}_${rand}`);
+}
+
+function isLocalSeedId(id: string): boolean {
+  return (
+    id.startsWith("fp-") ||
+    id.startsWith("roar-fp-") ||
+    id.startsWith("post-") ||
+    id.startsWith("roar-post-") ||
+    id.startsWith("lead-") ||
+    id.startsWith("roar-lead-")
+  );
+}
+
+const VALID_POST_CONTENT_TYPES = new Set(["post", "short_video", "image_series", "group_post"]);
+const VALID_PLATFORMS = new Set(["facebook", "tiktok", "instagram", "youtube", "threads", "group"]);
+const VALID_POST_STATUSES = new Set(["draft", "pending_approval", "scheduled", "published"]);
+const VALID_FRIEND_STATUSES = new Set(["discovered", "requested", "connected", "nurturing"]);
+const VALID_PAGE_STATUSES = new Set(["active", "warmup", "paused"]);
 
 function loadLocal<T>(field: string, fallback: T): T {
   try {
@@ -220,6 +252,9 @@ export default function App() {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [toastUndo, setToastUndo] = useState<{ label: string; onUndo: () => void } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const syncedFanpageIdsRef = useRef<Set<string>>(new Set());
+  const syncedPostIdsRef = useRef<Set<string>>(new Set());
+  const syncedContactIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (typeof document === "undefined") return;
@@ -518,6 +553,7 @@ export default function App() {
           o: "overview",
           a: "automation",
           s: "scheduler",
+          k: "connections",
           c: "network-crm",
           r: "analytics",
         };
@@ -633,7 +669,12 @@ export default function App() {
 
   // Real-time Firestore listeners (strictly gated on authReady && user && !offlineMode)
   useEffect(() => {
-    if (!authReady || !user || offlineMode) return;
+    if (!authReady || !user || offlineMode) {
+      syncedFanpageIdsRef.current.clear();
+      syncedPostIdsRef.current.clear();
+      syncedContactIdsRef.current.clear();
+      return;
+    }
 
     const uid = user.uid;
     const unsubs: (() => void)[] = [];
@@ -643,6 +684,7 @@ export default function App() {
       onSnapshot(
         fanpagesQuery,
         (snap) => {
+          syncedFanpageIdsRef.current = new Set(snap.docs.map((d) => d.id));
           if (!snap.empty) {
             const loaded = snap.docs.map((d) => ({
               id: d.id,
@@ -660,6 +702,7 @@ export default function App() {
       onSnapshot(
         postsQuery,
         (snap) => {
+          syncedPostIdsRef.current = new Set(snap.docs.map((d) => d.id));
           if (!snap.empty) {
             const loaded = snap.docs.map((d) => ({
               id: d.id,
@@ -677,6 +720,7 @@ export default function App() {
       onSnapshot(
         contactsQuery,
         (snap) => {
+          syncedContactIdsRef.current = new Set(snap.docs.map((d) => d.id));
           if (!snap.empty) {
             const loaded = snap.docs.map((d) => ({
               id: d.id,
@@ -748,11 +792,19 @@ export default function App() {
   };
 
   const handleAddFanpage = async (page: Omit<FanpageAccount, "id" | "ownerId">) => {
-    const newId = sanitizeId(`fp_${Date.now()}`);
+    const newId = createUniqueDocId("fp");
+    const safeName = (page.name || "Fanpage mới").trim().slice(0, 140) || "Fanpage mới";
+    const safeHandle = (page.handle || "@roarcoffee").trim().slice(0, 100) || "@roarcoffee";
+    const safePlatform = VALID_PLATFORMS.has(page.platform) ? page.platform : "facebook";
+    const safeStatus = VALID_PAGE_STATUSES.has(page.status) ? page.status : "active";
     const fullRecord: FanpageAccount = {
       id: newId,
       ownerId,
       ...page,
+      name: safeName,
+      handle: safeHandle,
+      platform: safePlatform,
+      status: safeStatus,
     };
     setFanpages((prev) => [fullRecord, ...prev]);
 
@@ -760,19 +812,20 @@ export default function App() {
       try {
         await setDoc(doc(db, "fanpages", newId), {
           ownerId: user.uid,
-          name: page.name.slice(0, 140),
-          platform: page.platform,
-          handle: page.handle.slice(0, 100),
-          followers: page.followers,
-          dailyViews: page.dailyViews,
-          engagementRate: page.engagementRate,
-          safetyScore: page.safetyScore,
-          crossShareEnabled: page.crossShareEnabled,
-          autoInteractEnabled: page.autoInteractEnabled,
-          status: page.status,
+          name: safeName,
+          platform: safePlatform,
+          handle: safeHandle,
+          followers: Math.min(100000000, Math.max(0, Number(page.followers) || 0)),
+          dailyViews: Math.min(100000000, Math.max(0, Number(page.dailyViews) || 0)),
+          engagementRate: Math.min(100, Math.max(0, Number(page.engagementRate) || 0)),
+          safetyScore: Math.min(100, Math.max(0, Number(page.safetyScore) || 95)),
+          crossShareEnabled: Boolean(page.crossShareEnabled),
+          autoInteractEnabled: Boolean(page.autoInteractEnabled),
+          status: safeStatus,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+        syncedFanpageIdsRef.current.add(newId);
       } catch (error) {
         handleFirestoreError(error, OperationType.CREATE, `fanpages/${newId}`);
       }
@@ -790,7 +843,7 @@ export default function App() {
     const nextValue = !target[field];
     setFanpages((prev) => prev.map((p) => (p.id === id ? { ...p, [field]: nextValue } : p)));
 
-    if (user && !offlineMode && !id.startsWith("fp-")) {
+    if (user && !offlineMode && !isLocalSeedId(id) && syncedFanpageIdsRef.current.has(id)) {
       try {
         await updateDoc(doc(db, "fanpages", id), {
           [field]: nextValue,
@@ -814,16 +867,51 @@ export default function App() {
   };
 
   const handleAddPost = async (post: Omit<ScheduledPost, "id" | "ownerId">) => {
-    const newId = sanitizeId(`post_${Date.now()}`);
+    const newId = createUniqueDocId("post");
+    const safeTitle = (post.title || "Bài đăng tự động").trim().slice(0, 200) || "Bài đăng tự động";
+    const safeContent =
+      (post.content || safeTitle).trim().slice(0, 5000) || "Nội dung đang cập nhật";
+    const safeContentType = VALID_POST_CONTENT_TYPES.has(post.contentType)
+      ? post.contentType
+      : "post";
+    const safePlatform = VALID_PLATFORMS.has(post.platform) ? post.platform : "facebook";
+    const safeTargetPage =
+      (post.targetPage || fanpages[0]?.name || "ROAR COFFEE Vietnam").trim().slice(0, 140) ||
+      "ROAR COFFEE Vietnam";
+    const safeScheduledAt =
+      (post.scheduledAt || new Date().toISOString().slice(0, 16).replace("T", " "))
+        .trim()
+        .slice(0, 64) || "2026-12-06 09:00";
+    const safeCrossSharePages = Array.isArray(post.crossSharePages)
+      ? post.crossSharePages
+          .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+          .map((item) => item.trim().slice(0, 140))
+          .slice(0, 10)
+      : [];
+    const safeStatus = VALID_POST_STATUSES.has(post.status) ? post.status : "scheduled";
+    const safeEstimatedReach = Math.min(
+      100000000,
+      Math.max(0, Math.round(Number(post.estimatedReach) || 0)),
+    );
+
     const fullPost: ScheduledPost = {
       id: newId,
       ownerId,
       ...post,
+      title: safeTitle,
+      content: safeContent,
+      contentType: safeContentType,
+      platform: safePlatform,
+      targetPage: safeTargetPage,
+      scheduledAt: safeScheduledAt,
+      crossSharePages: safeCrossSharePages,
+      status: safeStatus,
+      estimatedReach: safeEstimatedReach,
     };
     setPosts((prev) => [fullPost, ...prev]);
     pushSystemAlert(
       lang === "vi" ? "Đã thêm lịch đăng tự động" : "Scheduled Post Added",
-      `${post.title} (${post.scheduledAt})`,
+      `${safeTitle} (${safeScheduledAt})`,
       "success",
     );
 
@@ -831,18 +919,19 @@ export default function App() {
       try {
         await setDoc(doc(db, "scheduledPosts", newId), {
           ownerId: user.uid,
-          title: post.title.slice(0, 200),
-          content: post.content.slice(0, 5000),
-          contentType: post.contentType,
-          platform: post.platform,
-          targetPage: post.targetPage.slice(0, 140),
-          scheduledAt: post.scheduledAt.slice(0, 64),
-          crossSharePages: post.crossSharePages.slice(0, 10),
-          status: post.status,
-          estimatedReach: post.estimatedReach,
+          title: safeTitle,
+          content: safeContent,
+          contentType: safeContentType,
+          platform: safePlatform,
+          targetPage: safeTargetPage,
+          scheduledAt: safeScheduledAt,
+          crossSharePages: safeCrossSharePages,
+          status: safeStatus,
+          estimatedReach: safeEstimatedReach,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+        syncedPostIdsRef.current.add(newId);
       } catch (error) {
         handleFirestoreError(error, OperationType.CREATE, `scheduledPosts/${newId}`);
       }
@@ -852,11 +941,19 @@ export default function App() {
   };
 
   const handleUpdatePostStatus = async (id: string, status: ScheduledPost["status"]) => {
-    setPosts((prev) => prev.map((p) => (p.id === id ? { ...p, status } : p)));
-    if (user && !offlineMode && !id.startsWith("post-")) {
+    const existingPost = posts.find((p) => p.id === id);
+    const safeStatus = VALID_POST_STATUSES.has(status) ? status : "scheduled";
+    setPosts((prev) => prev.map((p) => (p.id === id ? { ...p, status: safeStatus } : p)));
+    if (
+      user &&
+      !offlineMode &&
+      !isLocalSeedId(id) &&
+      syncedPostIdsRef.current.has(id) &&
+      existingPost?.status !== "published"
+    ) {
       try {
         await updateDoc(doc(db, "scheduledPosts", id), {
-          status,
+          status: safeStatus,
           updatedAt: serverTimestamp(),
         });
       } catch (error) {
@@ -890,9 +987,10 @@ export default function App() {
       );
     }
 
-    if (user && !offlineMode && !id.startsWith("post-")) {
+    if (user && !offlineMode && !isLocalSeedId(id) && syncedPostIdsRef.current.has(id)) {
       try {
         await deleteDoc(doc(db, "scheduledPosts", id));
+        syncedPostIdsRef.current.delete(id);
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, `scheduledPosts/${id}`);
       }
@@ -900,10 +998,17 @@ export default function App() {
   };
 
   const handleImportContacts = async (newContacts: ContactLead[]) => {
-    const normalized = newContacts.map((c, idx) => ({
+    const normalized = newContacts.map((c) => ({
       ...c,
-      id: sanitizeId(`lead_${Date.now()}_${idx}`),
+      id: createUniqueDocId("lead"),
       ownerId,
+      fullName: (c.fullName || "Khách hàng mới").trim().slice(0, 120) || "Khách hàng mới",
+      phone: (c.phone || "Chưa có SĐT").trim().slice(0, 32) || "Chưa có SĐT",
+      city: (c.city || "TP.HCM").trim().slice(0, 80) || "TP.HCM",
+      interest: (c.interest || "Cà phê rang mộc").trim().slice(0, 140) || "Cà phê rang mộc",
+      sourceGroup: (c.sourceGroup || "SocialFlow CRM").trim().slice(0, 140),
+      friendStatus: VALID_FRIEND_STATUSES.has(c.friendStatus) ? c.friendStatus : "discovered",
+      lastInteractionSummary: (c.lastInteractionSummary || "").trim().slice(0, 600),
     }));
     setContacts((prev) => [...normalized, ...prev]);
 
@@ -912,16 +1017,17 @@ export default function App() {
         try {
           await setDoc(doc(db, "contacts", lead.id), {
             ownerId: user.uid,
-            fullName: lead.fullName.slice(0, 120),
-            phone: lead.phone.slice(0, 32),
-            city: lead.city.slice(0, 80),
-            interest: lead.interest.slice(0, 140),
-            sourceGroup: lead.sourceGroup.slice(0, 140),
+            fullName: lead.fullName,
+            phone: lead.phone,
+            city: lead.city,
+            interest: lead.interest,
+            sourceGroup: lead.sourceGroup,
             friendStatus: lead.friendStatus,
-            lastInteractionSummary: lead.lastInteractionSummary.slice(0, 600),
+            lastInteractionSummary: lead.lastInteractionSummary,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
+          syncedContactIdsRef.current.add(lead.id);
         } catch (error) {
           handleFirestoreError(error, OperationType.CREATE, `contacts/${lead.id}`);
         }
@@ -933,12 +1039,18 @@ export default function App() {
 
   const handleUpdateContact = async (id: string, patch: Partial<ContactLead>) => {
     setContacts((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
-    if (user && !offlineMode && !id.startsWith("lead-")) {
+    if (user && !offlineMode && !isLocalSeedId(id) && syncedContactIdsRef.current.has(id)) {
       const safePatch: Record<string, unknown> = { updatedAt: serverTimestamp() };
-      if (patch.friendStatus) safePatch.friendStatus = patch.friendStatus;
-      if (patch.lastInteractionSummary) {
-        safePatch.lastInteractionSummary = patch.lastInteractionSummary.slice(0, 600);
+      let hasAllowedField = false;
+      if (patch.friendStatus && VALID_FRIEND_STATUSES.has(patch.friendStatus)) {
+        safePatch.friendStatus = patch.friendStatus;
+        hasAllowedField = true;
       }
+      if (typeof patch.lastInteractionSummary === "string") {
+        safePatch.lastInteractionSummary = patch.lastInteractionSummary.trim().slice(0, 600);
+        hasAllowedField = true;
+      }
+      if (!hasAllowedField) return;
       try {
         await updateDoc(doc(db, "contacts", id), safePatch);
       } catch (error) {
@@ -948,11 +1060,12 @@ export default function App() {
   };
 
   const handleCreateBackup = async (label: string) => {
-    const bkId = sanitizeId(`bk_${Date.now()}`);
+    const bkId = createUniqueDocId("bk");
+    const safeLabel = (label || "Bản sao lưu thủ công").trim().slice(0, 140) || "Bản sao lưu";
     const snap: CloudBackupSnapshot = {
       id: bkId,
       ownerId,
-      label,
+      label: safeLabel,
       pagesCount: fanpages.length,
       postsCount: posts.length,
       contactsCount: contacts.length,
@@ -963,7 +1076,7 @@ export default function App() {
     setPendingOfflineSyncCount(0);
     pushSystemAlert(
       lang === "vi" ? "Sao lưu đám mây hoàn tất" : "Cloud Backup Completed",
-      `${label} · ${fanpages.length} pages · ${posts.length} posts`,
+      `${safeLabel} · ${fanpages.length} pages · ${posts.length} posts`,
       "success",
     );
 
@@ -971,10 +1084,10 @@ export default function App() {
       try {
         await setDoc(doc(db, "backups", bkId), {
           ownerId: user.uid,
-          label: label.slice(0, 140),
-          pagesCount: fanpages.length,
-          postsCount: posts.length,
-          contactsCount: contacts.length,
+          label: safeLabel,
+          pagesCount: Math.min(10000, Math.max(0, fanpages.length)),
+          postsCount: Math.min(100000, Math.max(0, posts.length)),
+          contactsCount: Math.min(1000000, Math.max(0, contacts.length)),
           mode: "manual",
           createdAt: serverTimestamp(),
         });
@@ -985,14 +1098,15 @@ export default function App() {
   };
 
   const handleSubmitFeedback = async (details: string) => {
-    const logId = sanitizeId(`log_${Date.now()}`);
+    const logId = createUniqueDocId("log");
+    const safeDetails = (details || "Góp ý hệ thống").trim().slice(0, 600) || "Góp ý hệ thống";
     const entry: CmsAuditLog = {
       id: logId,
       actorId: ownerId,
       actorName: user?.displayName || "Minh Nghĩa",
       action: lang === "vi" ? "Gửi phản hồi cải tiến hệ thống" : "Submitted product feedback",
       category: "feedback",
-      details,
+      details: safeDetails,
       timestamp: new Date().toLocaleString("vi-VN"),
     };
     setAuditLogs((prev) => [entry, ...prev]);
@@ -1001,10 +1115,10 @@ export default function App() {
       try {
         await setDoc(doc(db, "auditLogs", logId), {
           actorId: user.uid,
-          actorName: (user.displayName || "User").slice(0, 120),
+          actorName: (user.displayName || "User").trim().slice(0, 120) || "User",
           action: entry.action.slice(0, 200),
           category: "feedback",
-          details: details.slice(0, 600),
+          details: safeDetails,
           createdAt: serverTimestamp(),
         });
       } catch (error) {
@@ -1383,6 +1497,7 @@ export default function App() {
       items: [
         { id: "ai-studio", label: t.nav["ai-studio"], icon: Sparkles },
         { id: "scheduler", label: t.nav.scheduler, icon: CalendarClock },
+        { id: "connections", label: t.nav.connections, icon: Link2 },
       ],
     },
     {
@@ -2091,6 +2206,15 @@ export default function App() {
               />
             )}
 
+            {activeNav === "connections" && canAccessSection(currentRole, "connections") && (
+              <SocialConnectionsView
+                lang={lang}
+                fanpages={fanpages}
+                onAddFanpage={handleAddFanpage}
+                onJumpScheduler={() => handleDeepJump("scheduler", "schedule")}
+              />
+            )}
+
             {activeNav === "network-crm" && canAccessSection(currentRole, "network-crm") && (
               <NetworkCrmView
                 key={`crm-${workspaceVersion}`}
@@ -2217,7 +2341,7 @@ export default function App() {
           type="button"
           onClick={() => setMobileMenuOpen(true)}
           className={`flex-1 min-h-[44px] h-full flex flex-col items-center justify-center gap-0.5 transition-colors ${
-            ["automation", "analytics", "security-cloud", "admin-cms"].includes(activeNav)
+            ["automation", "connections", "analytics", "security-cloud", "admin-cms"].includes(activeNav)
               ? "text-blue-600"
               : "text-slate-500"
           }`}

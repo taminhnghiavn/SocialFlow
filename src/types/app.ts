@@ -5,6 +5,7 @@ export type NavSection =
   | "automation"
   | "ai-studio"
   | "scheduler"
+  | "connections"
   | "network-crm"
   | "analytics"
   | "security-cloud"

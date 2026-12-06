@@ -99,6 +99,18 @@ export function CommandPaletteModal({
 
     const tools: CommandItem[] = [
       {
+        id: "tool-social-connections",
+        group: lang === "vi" ? "Công cụ nhanh" : "Quick Tools",
+        title:
+          lang === "vi"
+            ? "Cấu Hình Kết Nối Các Trang Mạng Xã Hội (FB, TikTok, IG, YouTube, Zalo OA)"
+            : "Social Network Connections Hub (FB, TikTok, IG, YouTube, Zalo OA)",
+        subtitle: "Kết nối MXH · Gắn Webhook Make/n8n/Zapier, khung giờ vàng, Hashtag, UTM & Ping kiểm thử",
+        keywords: "ket noi mxh mang xa hoi facebook tiktok instagram youtube threads zalo oa webhook make n8n zapier cau hinh trang",
+        icon: Radio,
+        action: () => go("connections"),
+      },
+      {
         id: "tool-full-funnel-orchestrator",
         group: lang === "vi" ? "Công cụ nhanh" : "Quick Tools",
         title:
