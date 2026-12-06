@@ -114,6 +114,11 @@ export function SchedulerView({
   const [crossTargets, setCrossTargets] = useState<string[]>([]);
   const [statusFilter, setStatusFilter] = useState<"all" | ScheduledPost["status"]>("all");
   const [scheduleViewMode, setScheduleViewMode] = useState<"list" | "week">("list");
+  const [visiblePostLimit, setVisiblePostLimit] = useState<number>(20);
+
+  useEffect(() => {
+    setVisiblePostLimit(20);
+  }, [statusFilter]);
 
   // 7-Day Batch Content Calendar Generator & Live Publish feedback
   const [batchTopic, setBatchTopic] = useState(
@@ -1029,7 +1034,7 @@ export function SchedulerView({
                 />
               ) : (
                 <div className="divide-y divide-slate-100">
-                  {filteredPosts.map((post) => (
+                  {filteredPosts.slice(0, visiblePostLimit).map((post) => (
                     <div key={post.id} className="p-5 hover:bg-slate-50 transition-colors space-y-2.5">
                       <div className="flex items-start justify-between gap-4">
                         <div className="min-w-0">
@@ -1085,6 +1090,34 @@ export function SchedulerView({
                       )}
                     </div>
                   ))}
+                  {filteredPosts.length > 20 && (
+                    <div className="px-5 py-3.5 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs text-slate-600 font-mono tabular-nums">
+                        {lang === "vi"
+                          ? `Đang hiển thị ${Math.min(visiblePostLimit, filteredPosts.length)}/${filteredPosts.length} bài đăng`
+                          : `Showing ${Math.min(visiblePostLimit, filteredPosts.length)}/${filteredPosts.length} posts`}
+                      </span>
+                      {visiblePostLimit < filteredPosts.length ? (
+                        <button
+                          type="button"
+                          onClick={() => setVisiblePostLimit((prev) => prev + 20)}
+                          className="min-h-[36px] px-3.5 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors"
+                        >
+                          {lang === "vi"
+                            ? `Tải thêm ${Math.min(20, filteredPosts.length - visiblePostLimit)} bài`
+                            : `Load ${Math.min(20, filteredPosts.length - visiblePostLimit)} more`}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setVisiblePostLimit(20)}
+                          className="min-h-[36px] px-3 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors"
+                        >
+                          {lang === "vi" ? "Thu gọn" : "Collapse"}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

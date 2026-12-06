@@ -166,8 +166,13 @@ export function NetworkCrmView({
   // Tab 1: CRM & Natural Reply state
   const [searchQuery, setSearchQuery] = useState("");
   const [cityFilter, setCityFilter] = useState("all");
+  const [visibleContactLimit, setVisibleContactLimit] = useState<number>(20);
   const [importFeedback, setImportFeedback] = useState<string | null>(null);
   const [selectedContactId, setSelectedContactId] = useState<string>(contacts[0]?.id || "");
+
+  useEffect(() => {
+    setVisibleContactLimit(20);
+  }, [searchQuery, cityFilter]);
   const [contextMessage, setContextMessage] = useState(
     lang === "vi"
       ? "Bài chia sẻ sáng nay về cách giữ lịch đăng đều quá hay, bên quán mình đang bị bí ý tưởng quay video ngắn."
@@ -872,7 +877,7 @@ export function NetworkCrmView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {filteredContacts.map((lead) => {
+                  {filteredContacts.slice(0, visibleContactLimit).map((lead) => {
                     const isSelected = selectedContact?.id === lead.id;
                     return (
                       <tr
@@ -951,6 +956,34 @@ export function NetworkCrmView({
                 </tbody>
               </table>
             </div>
+            {filteredContacts.length > 20 && (
+              <div className="px-4 py-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-slate-50/60">
+                <span className="text-xs text-slate-600 font-mono tabular-nums">
+                  {lang === "vi"
+                    ? `Đang hiển thị ${Math.min(visibleContactLimit, filteredContacts.length)}/${filteredContacts.length} khách hàng`
+                    : `Showing ${Math.min(visibleContactLimit, filteredContacts.length)}/${filteredContacts.length} contacts`}
+                </span>
+                {visibleContactLimit < filteredContacts.length ? (
+                  <button
+                    type="button"
+                    onClick={() => setVisibleContactLimit((prev) => prev + 20)}
+                    className="min-h-[36px] px-3.5 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors"
+                  >
+                    {lang === "vi"
+                      ? `Tải thêm ${Math.min(20, filteredContacts.length - visibleContactLimit)} khách`
+                      : `Load ${Math.min(20, filteredContacts.length - visibleContactLimit)} more`}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setVisibleContactLimit(20)}
+                    className="min-h-[36px] px-3 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors"
+                  >
+                    {lang === "vi" ? "Thu gọn" : "Collapse"}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="xl:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-4 self-start">

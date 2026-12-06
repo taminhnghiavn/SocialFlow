@@ -99,6 +99,18 @@ export function CommandPaletteModal({
 
     const tools: CommandItem[] = [
       {
+        id: "tool-full-funnel-orchestrator",
+        group: lang === "vi" ? "Công cụ nhanh" : "Quick Tools",
+        title:
+          lang === "vi"
+            ? "Chạy Toàn Trình 1-Chạm: Tự Tìm Khách, Chăm Sóc & Lên Kịch Bản"
+            : "1-Click Full-Funnel: Lead Hunt, Drip Care & Playbook",
+        subtitle: "Tự động hóa · 6 pha tự vận hành: Săn Lead, Trích Comment, Chăm 1→3→14→30 ngày & Chạy toàn bộ",
+        keywords: "toan trinh 1 cham chay toan bo tu tim khach san lead comment cham soc 1 3 14 30 ngay len kich ban playbook full funnel",
+        icon: Flame,
+        action: () => go("automation", "full-funnel"),
+      },
+      {
         id: "tool-growth-autopilot",
         group: lang === "vi" ? "Công cụ nhanh" : "Quick Tools",
         title:

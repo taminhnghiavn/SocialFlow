@@ -33,6 +33,7 @@ import type {
 } from "../types/app";
 import { aiPost } from "../utils/aiClient";
 import { AutonomousOpsTab } from "./AutonomousOpsTab";
+import { FullFunnelOrchestratorTab } from "./FullFunnelOrchestratorTab";
 import { SocialGrowthAutopilotTab } from "./SocialGrowthAutopilotTab";
 
 interface AutomationViewProps {
@@ -71,7 +72,14 @@ function normalizePlatform(raw: string): SocialPlatform {
   return "facebook";
 }
 
-const VALID_AUTO_TABS = ["growth", "autonomous", "scenarios", "pro-lab", "logs"] as const;
+const VALID_AUTO_TABS = [
+  "full-funnel",
+  "growth",
+  "autonomous",
+  "scenarios",
+  "pro-lab",
+  "logs",
+] as const;
 
 export function AutomationView({
   lang,
@@ -99,7 +107,7 @@ export function AutomationView({
   const [activeTab, setActiveTab] = useState<(typeof VALID_AUTO_TABS)[number]>(() =>
     initialTab && (VALID_AUTO_TABS as readonly string[]).includes(initialTab)
       ? (initialTab as (typeof VALID_AUTO_TABS)[number])
-      : "growth",
+      : "full-funnel",
   );
 
   useEffect(() => {
@@ -479,15 +487,19 @@ export function AutomationView({
       </div>
 
       {/* Touch-Friendly Segmented Tabs (min-h-[44px]) */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-1 p-1 bg-slate-100 rounded-2xl">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1 p-1 bg-slate-100 rounded-2xl">
         {[
           {
+            id: "full-funnel",
+            label: lang === "vi" ? "Toàn Trình 1-Chạm" : "1-Click Full Funnel",
+          },
+          {
             id: "growth",
-            label: lang === "vi" ? "Tăng Trưởng MXH & Khách" : "Social & Lead Growth",
+            label: lang === "vi" ? "Tăng Trưởng MXH" : "Social & Lead Growth",
           },
           {
             id: "autonomous",
-            label: lang === "vi" ? "Cron, Bank & Ship 24/7" : "24/7 Cron, Bank & Ship",
+            label: lang === "vi" ? "Cron, Bank & Ship" : "24/7 Cron & Bank",
           },
           {
             id: "scenarios",
@@ -495,11 +507,11 @@ export function AutomationView({
           },
           {
             id: "pro-lab",
-            label: lang === "vi" ? "Tính năng Vượt trội" : "Standout Pro Lab",
+            label: lang === "vi" ? "Pro Lab" : "Pro Lab",
           },
           {
             id: "logs",
-            label: lang === "vi" ? `Nhật ký (${executionLogs.length})` : `Live Log (${executionLogs.length})`,
+            label: lang === "vi" ? `Nhật ký (${executionLogs.length})` : `Logs (${executionLogs.length})`,
           },
         ].map((tab) => (
           <button
@@ -516,6 +528,24 @@ export function AutomationView({
           </button>
         ))}
       </div>
+
+      {/* TAB 000: 1-Click Full-Funnel Autonomous Orchestrator (Lead Hunter + Drip Care + Playbook + Run All) */}
+      {activeTab === "full-funnel" && (
+        <FullFunnelOrchestratorTab
+          lang={lang}
+          fanpages={fanpages}
+          posts={posts}
+          contacts={contacts}
+          scenarios={scenarios}
+          persona={persona}
+          ownerId={ownerId}
+          onAddScenarioWithPosts={onAddScenarioWithPosts}
+          onScheduleSinglePost={onScheduleSinglePost}
+          onImportContacts={onImportContacts}
+          onUpdateContact={onUpdateContact || (() => {})}
+          onRunScenarioNow={onRunScenarioNow}
+        />
+      )}
 
       {/* TAB 00: Autonomous Social Media Growth, Customer Acquisition, 24/7 Daily Clock & +3d Care */}
       {activeTab === "growth" && (

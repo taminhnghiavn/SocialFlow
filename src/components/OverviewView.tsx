@@ -173,6 +173,16 @@ export function OverviewView({
           )}
           <button
             type="button"
+            onClick={() => onDeepJump("automation", "full-funnel")}
+            className="min-h-[44px] px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl inline-flex items-center gap-2 text-xs font-semibold transition-colors active:scale-[0.99] whitespace-nowrap"
+          >
+            <Zap className="w-4 h-4 shrink-0" />
+            <span>
+              {lang === "vi" ? "Chạy Toàn Trình 1-Chạm" : "1-Click Full Funnel"}
+            </span>
+          </button>
+          <button
+            type="button"
             onClick={onNavigateAutomation}
             className="min-h-[44px] px-4 py-2 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl inline-flex items-center justify-between sm:justify-start gap-3 text-left transition-colors active:scale-[0.99]"
           >
