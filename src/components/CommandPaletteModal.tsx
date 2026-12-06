@@ -3,8 +3,10 @@ import {
   ArrowRight,
   Award,
   BarChart3,
+  Building2,
   Calculator,
   CalendarDays,
+  ClipboardList,
   FileSpreadsheet,
   FileText,
   Flame,
@@ -12,6 +14,7 @@ import {
   History,
   Inbox,
   Kanban,
+  Landmark,
   Package,
   Palette,
   QrCode,
@@ -166,9 +169,59 @@ export function CommandPaletteModal({
             ? "Sổ Đơn, Lãi Ròng, Công Nợ, VietQR & Lệnh Rang Xưởng PDF"
             : "Orders, Net Margin, Receivables, VietQR & Roast Sheet",
         subtitle: "CRM & Báo Giá · Lãi ròng COGS, thu tiền VietQR, gộp mẻ rang & tem QR",
-        keywords: "don hang phieu giao tem ngay rang vietqr lai rong cong no cogs lenh rang xuong",
+        keywords: "don hang phieu giao tem ngay rang vietqr lai rong cong no cogs lenh rang xuong k80",
         icon: Package,
         action: () => go("network-crm", "orders"),
+      },
+      {
+        id: "tool-bank-sms-match",
+        group: lang === "vi" ? "Công cụ nhanh" : "Quick Tools",
+        title:
+          lang === "vi"
+            ? "Gạch Nợ Tự Động Từ Tin Nhắn SMS / Sao Kê Ngân Hàng"
+            : "Smart Bank SMS & Statement Auto-Reconcile",
+        subtitle: "Dán biến động số dư VCB/TCB/MB → tự bắt mã đơn & đánh dấu Đã thu tiền",
+        keywords: "gach no bank sms sao ke ngan hang doi soat chuyen khoan vietqr",
+        icon: Landmark,
+        action: () => {
+          window.sessionStorage?.setItem("sf_pending_order_modal", "bank_sms");
+          window.dispatchEvent(new CustomEvent("socialflow_open_order_modal", { detail: "bank_sms" }));
+          go("network-crm", "orders");
+        },
+      },
+      {
+        id: "tool-bulk-zalo-orders",
+        group: lang === "vi" ? "Công cụ nhanh" : "Quick Tools",
+        title:
+          lang === "vi"
+            ? "Nhập Đơn Hàng Loạt Từ Tin Nhắn Zalo Hoặc File Excel (.XLSX)"
+            : "Bulk Order Importer (Zalo Paste / Excel)",
+        subtitle: "Dán nhiều dòng chốt đơn cùng lúc hoặc tải Excel CTV để tạo hàng loạt đơn",
+        keywords: "nhap don hang loat zalo excel xlsx csv bulk paste ctv",
+        icon: ClipboardList,
+        action: () => {
+          window.sessionStorage?.setItem("sf_pending_order_modal", "bulk_paste");
+          window.dispatchEvent(new CustomEvent("socialflow_open_order_modal", { detail: "bulk_paste" }));
+          go("network-crm", "orders");
+        },
+      },
+      {
+        id: "tool-b2b-aging-statement",
+        group: lang === "vi" ? "Công cụ nhanh" : "Quick Tools",
+        title:
+          lang === "vi"
+            ? "Bảng Đối Soát Công Nợ Sỉ Theo Quán & 1 Mã VietQR Tổng (.PDF)"
+            : "B2B Receivables Aging Statement & Unified VietQR PDF",
+        subtitle: "Gom đơn công nợ 15 ngày từng quán, cảnh báo quá hạn & xuất PDF gửi Zalo",
+        keywords: "cong no si b2b aging doi soat vietqr tong qua han pdf",
+        icon: Building2,
+        action: () => {
+          window.sessionStorage?.setItem("sf_pending_order_modal", "b2b_statement");
+          window.dispatchEvent(
+            new CustomEvent("socialflow_open_order_modal", { detail: "b2b_statement" }),
+          );
+          go("network-crm", "orders");
+        },
       },
       {
         id: "tool-affiliates",
@@ -603,8 +656,12 @@ export function CommandPaletteModal({
           )}
         </div>
 
-        <div className="px-4 py-2 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-500">
-          <span>{lang === "vi" ? "↑↓ chọn · Enter mở ngay · Esc đóng" : "↑↓ navigate · Enter open · Esc close"}</span>
+        <div className="px-4 py-2 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+          <span>
+            {lang === "vi"
+              ? "Phím tắt: N (Tạo đơn) · G+O/S/C/A/R (Nhảy mục) · ? (Tìm nhanh)"
+              : "Shortcuts: N (New Order) · G+O/S/C/A/R (Jump) · ? (Search)"}
+          </span>
           <span className="font-mono">Ctrl + K</span>
         </div>
       </div>

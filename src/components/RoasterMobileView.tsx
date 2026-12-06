@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import {
   ArrowLeft,
+  Award,
   CheckCircle2,
   Coffee,
   Flame,
@@ -8,8 +9,10 @@ import {
   Package,
   Printer,
   Shield,
+  Thermometer,
   Truck,
   UserCircle2,
+  X,
 } from "lucide-react";
 import type { Language, UserRole } from "../types/app";
 import { apiFetch } from "../utils/localApiRouter";
@@ -22,6 +25,11 @@ import {
 } from "../utils/orderLabelsPdf";
 import { deductBomForRoastedOrders } from "../utils/rawMaterialsBom";
 import type { AuthenticatedAccount } from "../utils/rbacAuth";
+import {
+  loadRoastQcLogs,
+  saveRoastQcLog,
+  type RoastQcLogRecord,
+} from "../utils/wave4OpsEngine";
 import { broadcastWorkspaceSync } from "../utils/workspaceSync";
 
 interface RoasterMobileViewProps {
@@ -58,6 +66,60 @@ export function RoasterMobileView({
   );
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [qcLogs, setQcLogs] = useState<RoastQcLogRecord[]>(() => loadRoastQcLogs());
+  const [qcModalOrder, setQcModalOrder] = useState<RoarOrderRecord | null>(null);
+  const [qcDuration, setQcDuration] = useState(11.2);
+  const [qcFirstCrack, setQcFirstCrack] = useState(196);
+  const [qcDropTemp, setQcDropTemp] = useState(210);
+  const [qcLossPct, setQcLossPct] = useState(17.6);
+  const [qcScore, setQcScore] = useState(85.5);
+  const [qcNotes, setQcNotes] = useState(
+    "Socola đen đậm, caramel nướng, hậu vị ngọt sạch, crema dày mịn.",
+  );
+
+  const openQcModal = (order: RoarOrderRecord) => {
+    const existing = qcLogs.find(
+      (r) => r.batchCode.toUpperCase() === order.batchCode.toUpperCase(),
+    );
+    if (existing) {
+      setQcDuration(existing.roastDurationMin);
+      setQcFirstCrack(existing.firstCrackTempC);
+      setQcDropTemp(existing.dropTempC);
+      setQcLossPct(existing.actualLossPct);
+      setQcScore(existing.cuppingScore);
+      setQcNotes(existing.tastingNotes);
+    }
+    setQcModalOrder(order);
+  };
+
+  const handleSaveQcLog = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!qcModalOrder) return;
+    const updated = saveRoastQcLog({
+      batchCode: qcModalOrder.batchCode,
+      sku: qcModalOrder.sku,
+      roastDate: qcModalOrder.roastDate,
+      roastDurationMin: qcDuration,
+      firstCrackTempC: qcFirstCrack,
+      dropTempC: qcDropTemp,
+      actualLossPct: qcLossPct,
+      cuppingScore: qcScore,
+      tastingNotes: qcNotes.trim() || "Vị cân bằng, thơm sạch, tươi mới chuẩn xưởng ROAR.",
+      roasterName: activeAccount?.displayName || "Tổ Rang ROAR COFFEE®",
+      loggedAt: `Hôm nay · ${new Date().toLocaleTimeString("vi-VN", {
+        hour: "2-digit",
+        minute: "2-digit",
+      })}`,
+    });
+    setQcLogs(updated);
+    const code = qcModalOrder.batchCode;
+    setQcModalOrder(null);
+    pushNotice(
+      lang === "vi"
+        ? `Đã lưu hồ sơ QC & Cupping (${qcScore}/100) cho lô ${code} — tự hiển thị trên trang Tra cứu khách hàng!`
+        : `Saved Roast QC & Cupping log (${qcScore}/100) for ${code}!`,
+    );
+  };
 
   const pushNotice = (msg: string) => {
     setToastMsg(msg);
@@ -444,6 +506,26 @@ export function RoasterMobileView({
                   <span>{lang === "vi" ? "In Tem QR" : "QR Label"}</span>
                 </button>
 
+                <button
+                  type="button"
+                  onClick={() => openQcModal(order)}
+                  className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-xl"
+                >
+                  <Thermometer className="w-4 h-4 text-amber-700" />
+                  <span>
+                    {(() => {
+                      const existing = qcLogs.find(
+                        (r) => r.batchCode.toUpperCase() === order.batchCode.toUpperCase(),
+                      );
+                      return existing
+                        ? `QC ${existing.cuppingScore}/100`
+                        : lang === "vi"
+                          ? "Chấm QC Rang"
+                          : "Roast QC";
+                    })()}
+                  </span>
+                </button>
+
                 {order.status === "packing" && (
                   <button
                     type="button"
@@ -482,6 +564,131 @@ export function RoasterMobileView({
           )}
         </div>
       </main>
+
+      {/* Roast QC & Cupping Log Modal */}
+      {qcModalOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs"
+            onClick={() => setQcModalOrder(null)}
+          />
+          <form
+            onSubmit={handleSaveQcLog}
+            className="relative z-10 w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-2xl p-5 space-y-4"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 inline-flex items-center gap-1.5">
+                  <Award className="w-4 h-4 text-amber-600" />
+                  <span>
+                    {lang === "vi"
+                      ? `Hồ Sơ QC & Cupping · ${qcModalOrder.batchCode}`
+                      : `Roast QC Log · ${qcModalOrder.batchCode}`}
+                  </span>
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">{qcModalOrder.productName}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQcModalOrder(null)}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Thời gian rang (phút)
+                </label>
+                <input
+                  type="number"
+                  step="0.1"
+                  value={qcDuration}
+                  onChange={(e) => setQcDuration(Number(e.target.value) || 0)}
+                  className="w-full min-h-[38px] px-2.5 font-mono border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Hao hụt thực tế (%)
+                </label>
+                <input
+                  type="number"
+                  step="0.1"
+                  value={qcLossPct}
+                  onChange={(e) => setQcLossPct(Number(e.target.value) || 0)}
+                  className="w-full min-h-[38px] px-2.5 font-mono border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Nhiệt nổ lần 1 (°C)
+                </label>
+                <input
+                  type="number"
+                  value={qcFirstCrack}
+                  onChange={(e) => setQcFirstCrack(Number(e.target.value) || 0)}
+                  className="w-full min-h-[38px] px-2.5 font-mono border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Nhiệt xả hạt (°C)
+                </label>
+                <input
+                  type="number"
+                  value={qcDropTemp}
+                  onChange={(e) => setQcDropTemp(Number(e.target.value) || 0)}
+                  className="w-full min-h-[38px] px-2.5 font-mono border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div className="col-span-2">
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Điểm thử nếm Cupping Score (thang 100)
+                </label>
+                <input
+                  type="number"
+                  step="0.25"
+                  min={70}
+                  max={100}
+                  value={qcScore}
+                  onChange={(e) => setQcScore(Number(e.target.value) || 85)}
+                  className="w-full min-h-[38px] px-2.5 font-mono font-bold text-amber-800 border border-amber-300 bg-amber-50/50 rounded-lg"
+                />
+              </div>
+              <div className="col-span-2">
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Ghi chú hương vị (Tasting Notes)
+                </label>
+                <textarea
+                  rows={2}
+                  value={qcNotes}
+                  onChange={(e) => setQcNotes(e.target.value)}
+                  className="w-full p-2.5 border border-slate-200 rounded-lg"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setQcModalOrder(null)}
+                className="min-h-[38px] px-3.5 text-xs font-semibold text-slate-600 bg-slate-100 rounded-lg"
+              >
+                {lang === "vi" ? "Hủy" : "Cancel"}
+              </button>
+              <button
+                type="submit"
+                className="min-h-[38px] px-4 text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 rounded-lg"
+              >
+                {lang === "vi" ? "Lưu Hồ Sơ QC Lô Rang" : "Save Batch QC"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

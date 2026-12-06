@@ -1,13 +1,16 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Award,
   Building2,
   CheckCircle2,
+  ClipboardList,
   CreditCard,
   Download,
   ExternalLink,
   FileText,
   Flame,
+  GitMerge,
+  Landmark,
   Link2,
   Mic,
   MicOff,
@@ -15,6 +18,7 @@ import {
   Plus,
   Printer,
   QrCode,
+  Receipt,
   RotateCcw,
   Search,
   Tag,
@@ -62,6 +66,15 @@ import {
   VIETNAM_BANKS,
   type BankVietQrConfig,
 } from "../utils/vietQrGenerator";
+import {
+  exportThermalReceipt80mmPdf,
+  findMergeableOrderGroups,
+  mergeOrderGroup,
+} from "../utils/wave4OpsEngine";
+import {
+  SmartOrderAutomationModals,
+  type SmartOrderModalTab,
+} from "./SmartOrderAutomationModals";
 
 interface OrdersAndLabelsTabProps {
   lang: Language;
@@ -159,6 +172,29 @@ export function OrdersAndLabelsTab({
   const undoTimerRef = useRef<number | null>(null);
   const [voiceListening, setVoiceListening] = useState(false);
   const [voiceTranscript, setVoiceTranscript] = useState("");
+  const [visibleCount, setVisibleCount] = useState(20);
+  const [smartModalTab, setSmartModalTab] = useState<SmartOrderModalTab | null>(null);
+
+  // Listen for Command Palette deep-open requests for Wave 4 Smart Modals
+  useEffect(() => {
+    const pending = window.sessionStorage?.getItem("sf_pending_order_modal") as
+      | SmartOrderModalTab
+      | null;
+    if (pending) {
+      window.sessionStorage.removeItem("sf_pending_order_modal");
+      setSmartModalTab(pending);
+    }
+    const onOpenModal = (ev: Event) => {
+      const detail = (ev as CustomEvent<SmartOrderModalTab>).detail;
+      if (detail) setSmartModalTab(detail);
+    };
+    window.addEventListener("socialflow_open_order_modal", onOpenModal);
+    return () => window.removeEventListener("socialflow_open_order_modal", onOpenModal);
+  }, []);
+
+  useEffect(() => {
+    setVisibleCount(20);
+  }, [statusFilter, searchQuery, dateRangeFilter]);
 
   // Bank / VietQR Receiver Config
   const [bankConfig, setBankConfig] = useState<BankVietQrConfig>(() => loadBankVietQrConfig());
@@ -535,6 +571,11 @@ export function OrdersAndLabelsTab({
   }, [orders, statusFilter, searchQuery, dateRangeFilter]);
 
   const roastSummary = useMemo(() => consolidateDailyRoastBatches(orders), [orders]);
+  const mergeableGroups = useMemo(() => findMergeableOrderGroups(orders), [orders]);
+  const paginatedOrders = useMemo(
+    () => visibleOrders.slice(0, visibleCount),
+    [visibleOrders, visibleCount],
+  );
 
   const handleCompleteDailyRoastBatch = () => {
     if (roastSummary.pendingOrderCount === 0) return;
@@ -683,6 +724,30 @@ export function OrdersAndLabelsTab({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setSmartModalTab("bank_sms")}
+            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg whitespace-nowrap"
+          >
+            <Landmark className="w-3.5 h-3.5 text-emerald-600" />
+            <span>{lang === "vi" ? "Gạch Nợ SMS" : "Bank SMS"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSmartModalTab("bulk_paste")}
+            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 text-xs font-semibold text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg whitespace-nowrap"
+          >
+            <ClipboardList className="w-3.5 h-3.5 text-indigo-600" />
+            <span>{lang === "vi" ? "Nhập Zalo / Excel" : "Bulk Zalo/XLSX"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSmartModalTab("b2b_statement")}
+            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 text-xs font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg whitespace-nowrap"
+          >
+            <Building2 className="w-3.5 h-3.5 text-amber-600" />
+            <span>{lang === "vi" ? "Công Nợ Sỉ PDF" : "B2B Aging PDF"}</span>
+          </button>
           <button
             type="button"
             onClick={() => setBankSettingsOpen((v) => !v)}
@@ -1251,8 +1316,50 @@ export function OrdersAndLabelsTab({
             </div>
           )}
 
+          {/* Smart Duplicate Order Auto-Merge Alert Banner */}
+          {mergeableGroups.length > 0 && (
+            <div className="px-5 py-3 bg-indigo-50 border-b border-indigo-200 space-y-2">
+              {mergeableGroups.map((grp) => (
+                <div
+                  key={grp.key}
+                  className="flex flex-wrap items-center justify-between gap-2 text-xs text-indigo-950"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <GitMerge className="w-4 h-4 text-indigo-600 shrink-0" />
+                    <span>
+                      <strong>{grp.customerName}</strong> đang có{" "}
+                      <strong>{grp.orders.length} đơn trùng {grp.sku}</strong> chờ rang (tổng{" "}
+                      <strong>{grp.mergedQty}</strong>{" "}
+                      {grp.orders[0].unit}
+                      {grp.estimatedSavingsVnd > 0
+                        ? ` · gộp tiết kiệm ~${formatVnd(grp.estimatedSavingsVnd)}`
+                        : ""}
+                      ).
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = mergeOrderGroup(orders, grp);
+                      setOrders(next);
+                      onFeedback(
+                        lang === "vi"
+                          ? `Đã gộp ${grp.orders.length} đơn của ${grp.customerName} thành 1 đơn ${grp.mergedQty} ${grp.orders[0].unit}!`
+                          : `Merged ${grp.orders.length} duplicate orders for ${grp.customerName}!`,
+                      );
+                    }}
+                    className="min-h-[32px] inline-flex items-center gap-1.5 px-3 py-1 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg whitespace-nowrap shrink-0"
+                  >
+                    <GitMerge className="w-3.5 h-3.5" />
+                    <span>{lang === "vi" ? "Gộp đơn ngay" : "Merge Orders"}</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
           <div className="divide-y divide-slate-100">
-            {visibleOrders.map((order) => {
+            {paginatedOrders.map((order) => {
               const meta = STATUS_META[order.status];
               const payStatus: PaymentStatus = order.paymentStatus ?? "unpaid";
               const payMeta = PAYMENT_META[payStatus];
@@ -1427,6 +1534,16 @@ export function OrdersAndLabelsTab({
 
                       <button
                         type="button"
+                        onClick={() => void exportThermalReceipt80mmPdf(order, persona.name)}
+                        title={lang === "vi" ? "In hóa đơn nhiệt khổ K80 (80mm)" : "80mm Thermal POS Receipt"}
+                        className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg whitespace-nowrap"
+                      >
+                        <Receipt className="w-3.5 h-3.5 text-amber-600" />
+                        <span>{lang === "vi" ? "Bill K80" : "K80 POS"}</span>
+                      </button>
+
+                      <button
+                        type="button"
                         onClick={() => void exportDeliveryNotePdf(order, persona.name)}
                         className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg whitespace-nowrap"
                       >
@@ -1465,6 +1582,20 @@ export function OrdersAndLabelsTab({
                 </div>
               );
             })}
+
+            {visibleOrders.length > visibleCount && (
+              <div className="p-4 bg-slate-50/70 flex items-center justify-center">
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount((c) => c + 20)}
+                  className="min-h-[38px] px-4 py-2 text-xs font-semibold text-blue-700 bg-white hover:bg-blue-50 border border-blue-200 rounded-lg"
+                >
+                  {lang === "vi"
+                    ? `Tải thêm 20 đơn (đang hiện ${paginatedOrders.length} / ${visibleOrders.length})`
+                    : `Load 20 more (${paginatedOrders.length} / ${visibleOrders.length})`}
+                </button>
+              </div>
+            )}
 
             {visibleOrders.length === 0 && (
               <div className="py-10 text-center text-xs text-slate-500">
@@ -1609,6 +1740,21 @@ export function OrdersAndLabelsTab({
           </div>
         </div>
       )}
+
+      {/* Wave 4 Smart Order Automation Modals (Bank SMS Match, Bulk Zalo/Excel, B2B Aging PDF) */}
+      <SmartOrderAutomationModals
+        openTab={smartModalTab}
+        lang={lang}
+        orders={orders}
+        catalog={catalog}
+        brandName={persona.name}
+        onClose={() => setSmartModalTab(null)}
+        onSwitchTab={(tab) => setSmartModalTab(tab)}
+        onOrdersUpdated={(nextOrders, msg) => {
+          setOrders(nextOrders);
+          onFeedback(msg);
+        }}
+      />
     </div>
   );
 }

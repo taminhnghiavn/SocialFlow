@@ -489,17 +489,77 @@ export default function App() {
     return subscribeAiEngineMode(setAiEngine);
   }, []);
 
-  // Global Ctrl+K / Cmd+K Command Palette Shortcut
+  // Global Power Keyboard Shortcuts: Ctrl+K, N (New Order), G+O/A/S/C/R (Jump), ? (Palette)
   useEffect(() => {
+    let awaitingGo = false;
+    let goTimer: number | null = null;
+
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setCmdOpen((prev) => !prev);
+        return;
+      }
+
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      if (isTyping || e.ctrlKey || e.metaKey || e.altKey) return;
+
+      const k = e.key.toLowerCase();
+      if (awaitingGo) {
+        awaitingGo = false;
+        if (goTimer) window.clearTimeout(goTimer);
+        const goMap: Record<string, NavSection> = {
+          o: "overview",
+          a: "automation",
+          s: "scheduler",
+          c: "network-crm",
+          r: "analytics",
+        };
+        if (goMap[k] && canAccessSection(currentRole, goMap[k])) {
+          e.preventDefault();
+          setActiveNav(goMap[k]);
+        }
+        return;
+      }
+
+      if (k === "g") {
+        awaitingGo = true;
+        if (goTimer) window.clearTimeout(goTimer);
+        goTimer = window.setTimeout(() => {
+          awaitingGo = false;
+        }, 900);
+        return;
+      }
+
+      if (k === "n" && canAccessSection(currentRole, "network-crm")) {
+        e.preventDefault();
+        setCrmInitialTab("orders");
+        setActiveNav("network-crm");
+        showToast(
+          lang === "vi"
+            ? "Phím tắt [N]: Mở nhanh Sổ Đơn Hàng & Tạo đơn mới."
+            : "Shortcut [N]: Jumped to Orders & New Order form.",
+        );
+        return;
+      }
+
+      if (e.key === "?") {
+        e.preventDefault();
+        setCmdOpen(true);
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      if (goTimer) window.clearTimeout(goTimer);
+    };
+  }, [currentRole, lang]);
 
   const handleToggleAiEngine = () => {
     const next: AiEngineMode = aiEngine === "local" ? "gemini" : "local";

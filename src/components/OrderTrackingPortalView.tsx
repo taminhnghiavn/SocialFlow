@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import {
   ArrowLeft,
+  Award,
   Check,
   CheckCircle2,
   Coffee,
@@ -10,11 +11,13 @@ import {
   Search,
   ShoppingBag,
   Sparkles,
+  Thermometer,
   Truck,
 } from "lucide-react";
 import type { Language } from "../types/app";
 import { loadOrders, type OrderStatus, type RoarOrderRecord } from "../utils/orderLabelsPdf";
 import { computeCustomerLoyalty } from "../utils/smartAutomationEngine";
+import { getRoastQcForBatch } from "../utils/wave4OpsEngine";
 
 interface OrderTrackingPortalViewProps {
   lang: Language;
@@ -197,6 +200,7 @@ export function OrderTrackingPortalView({
             );
             const brew = getBrewGuide(order.grindType, lang);
             const loyalty = computeCustomerLoyalty(order.customerPhone, allOrders);
+            const qc = getRoastQcForBatch(order.batchCode, order.sku);
 
             return (
               <article
@@ -301,6 +305,37 @@ export function OrderTrackingPortalView({
                     <p className="text-[11px] text-amber-900/85 leading-relaxed">{brew.tip}</p>
                   </div>
                 </div>
+
+                {/* Verified Roast QC & Cupping Certificate */}
+                {qc && (
+                  <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="font-bold text-emerald-950 inline-flex items-center gap-1.5">
+                        <Award className="w-4 h-4 text-emerald-700" />
+                        <span>
+                          {lang === "vi"
+                            ? "Chứng Nhận Tươi Mới & Hồ Sơ QC Mẻ Rang"
+                            : "Verified Roast QC & Cupping Certificate"}
+                        </span>
+                      </div>
+                      <span className="font-mono font-bold px-2 py-0.5 rounded bg-emerald-700 text-white text-[11px]">
+                        Cupping: {qc.cuppingScore}/100
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono text-emerald-900">
+                      <span className="inline-flex items-center gap-1">
+                        <Thermometer className="w-3.5 h-3.5" />
+                        1st Crack: {qc.firstCrackTempC}°C · Xả hạt: {qc.dropTempC}°C
+                      </span>
+                      <span>Thời gian: {qc.roastDurationMin} phút</span>
+                      <span>Hao hụt ẩm: {qc.actualLossPct}%</span>
+                    </div>
+                    <p className="text-[11px] text-emerald-900/90 leading-relaxed">
+                      <strong>Hương vị kiểm định:</strong> {qc.tastingNotes} —{" "}
+                      <span className="text-emerald-700">{qc.roasterName}</span>
+                    </p>
+                  </div>
+                )}
               </article>
             );
           })}
