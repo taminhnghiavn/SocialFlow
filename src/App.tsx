@@ -99,6 +99,21 @@ const SocialConnectionsView = lazy(() =>
     default: m.SocialConnectionsView,
   })),
 );
+const CoffeeExperiencePortalView = lazy(() =>
+  import("./components/CoffeeExperiencePortalView").then((m) => ({
+    default: m.CoffeeExperiencePortalView,
+  })),
+);
+const B2BCafeProfitCalculatorView = lazy(() =>
+  import("./components/B2BCafeProfitCalculatorView").then((m) => ({
+    default: m.B2BCafeProfitCalculatorView,
+  })),
+);
+const WarRoomTvView = lazy(() =>
+  import("./components/WarRoomTvView").then((m) => ({
+    default: m.WarRoomTvView,
+  })),
+);
 
 // Hover-triggered chunk prefetch map so switching tabs feels 0ms instant
 const PREFETCH_LOADERS: Record<NavSection, () => Promise<unknown>> = {
@@ -321,6 +336,24 @@ export default function App() {
     }
     return { open: false };
   });
+
+  const [experiencePortalState, setExperiencePortalState] = useState<{
+    open: boolean;
+    mode: "quiz" | "brew";
+  }>(() => {
+    if (typeof window === "undefined") return { open: false, mode: "quiz" };
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("quiz") === "1") return { open: true, mode: "quiz" };
+    if (params.get("brew") === "1") return { open: true, mode: "brew" };
+    return { open: false, mode: "quiz" };
+  });
+
+  const [b2bCalcOpen, setB2bCalcOpen] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    return new URLSearchParams(window.location.search).get("calc") === "1";
+  });
+
+  const [warRoomOpen, setWarRoomOpen] = useState(false);
 
   // Auth & Cloud Sync State
   const [user, setUser] = useState<User | null>(null);
@@ -1438,6 +1471,43 @@ export default function App() {
     }
   };
 
+  const openExperiencePortal = (mode: "quiz" | "brew") => {
+    setPortalState({ open: false });
+    setCatalogPortalState({ open: false });
+    setTrackPortalState({ open: false });
+    setB2bCalcOpen(false);
+    setWarRoomOpen(false);
+    setExperiencePortalState({ open: true, mode });
+  };
+
+  const exitExperiencePortal = () => {
+    setExperiencePortalState({ open: false, mode: "quiz" });
+    if (
+      typeof window !== "undefined" &&
+      (window.location.search.includes("quiz=1") || window.location.search.includes("brew=1"))
+    ) {
+      const cleanUrl = `${window.location.origin}${window.location.pathname}`;
+      window.history.replaceState({}, "", cleanUrl);
+    }
+  };
+
+  const openB2bCalcPortal = () => {
+    setPortalState({ open: false });
+    setCatalogPortalState({ open: false });
+    setTrackPortalState({ open: false });
+    setExperiencePortalState({ open: false, mode: "quiz" });
+    setWarRoomOpen(false);
+    setB2bCalcOpen(true);
+  };
+
+  const exitB2bCalcPortal = () => {
+    setB2bCalcOpen(false);
+    if (typeof window !== "undefined" && window.location.search.includes("calc=1")) {
+      const cleanUrl = `${window.location.origin}${window.location.pathname}`;
+      window.history.replaceState({}, "", cleanUrl);
+    }
+  };
+
   const handleRestoreLatestDailySnapshot = () => {
     const snapshots = loadDailySnapshots();
     if (snapshots.length === 0) {
@@ -1583,6 +1653,54 @@ export default function App() {
           initialRefCode={catalogPortalState.refCode}
           onExitPortal={exitMiniCatalogPortal}
           onOrderSku={(sku, refCode) => openSelfOrderPortal({ sku, refCode })}
+        />
+      </Suspense>
+    );
+  }
+
+  // Fullscreen Public Coffee Taste Quiz (?quiz=1) & Brew Timer (?brew=1)
+  if (experiencePortalState.open) {
+    return (
+      <Suspense fallback={lazyFallback}>
+        <CoffeeExperiencePortalView
+          lang={lang}
+          initialMode={experiencePortalState.mode}
+          onExitPortal={exitExperiencePortal}
+          onOrderSku={(sku) => {
+            setExperiencePortalState({ open: false, mode: "quiz" });
+            openSelfOrderPortal({ sku });
+          }}
+        />
+      </Suspense>
+    );
+  }
+
+  // Fullscreen Public B2B Cafe COGS & Profit Calculator (?calc=1)
+  if (b2bCalcOpen) {
+    return (
+      <Suspense fallback={lazyFallback}>
+        <B2BCafeProfitCalculatorView
+          lang={lang}
+          onExitPortal={exitB2bCalcPortal}
+          onOrderSku={(sku) => {
+            setB2bCalcOpen(false);
+            openSelfOrderPortal({ sku });
+          }}
+        />
+      </Suspense>
+    );
+  }
+
+  // Fullscreen Live CEO War-Room & Roastery TV Mode
+  if (warRoomOpen) {
+    return (
+      <Suspense fallback={lazyFallback}>
+        <WarRoomTvView
+          lang={lang}
+          fanpages={fanpages}
+          posts={posts}
+          autoPilotEnabled={autoPilotEnabled}
+          onExit={() => setWarRoomOpen(false)}
         />
       </Suspense>
     );
@@ -2146,6 +2264,10 @@ export default function App() {
                 onNavigateAutomation={() => handleDeepJump("automation")}
                 onDeepJump={handleDeepJump}
                 onApplyRoarPreset={handleApplyRoarPreset}
+                onOpenTasteQuiz={() => openExperiencePortal("quiz")}
+                onOpenBrewTimer={() => openExperiencePortal("brew")}
+                onOpenB2bCalc={openB2bCalcPortal}
+                onOpenWarRoom={() => setWarRoomOpen(true)}
               />
             )}
 
@@ -2388,6 +2510,10 @@ export default function App() {
         onOpenSelfOrderPortal={openSelfOrderPortal}
         onOpenMiniCatalog={() => openMiniCatalogPortal()}
         onOpenOrderTracker={() => openOrderTrackerPortal()}
+        onOpenTasteQuiz={() => openExperiencePortal("quiz")}
+        onOpenBrewTimer={() => openExperiencePortal("brew")}
+        onOpenB2bCalc={openB2bCalcPortal}
+        onOpenWarRoom={() => setWarRoomOpen(true)}
         onOpenRoasterMode={
           canOpenRoasterMode(currentRole) ? () => setRoasterModeOpen(true) : undefined
         }

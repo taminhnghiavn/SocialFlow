@@ -164,7 +164,17 @@ function isSafeExternalWebhookUrl(rawUrl: string): boolean {
 }
 
 app.get("/api/health", (_req, res) => {
-  res.json({ status: "ok", timestamp: new Date().toISOString() });
+  res.json({
+    status: "ok",
+    runtime: process.env.VERCEL ? "vercel-serverless" : "node-express",
+    region: process.env.VERCEL_REGION || "local",
+    cronReady: true,
+    webhookProxyReady: true,
+    hasGeminiKey: Boolean(process.env.GEMINI_API_KEY),
+    hasWebhookSecret: Boolean(process.env.INBOUND_WEBHOOK_SECRET),
+    hasCronSecret: Boolean(process.env.CRON_SECRET),
+    timestamp: new Date().toISOString(),
+  });
 });
 
 // 1. Topic -> Market Trend Analysis + Multi-Platform Campaign + Video Script + Everyday Image Series

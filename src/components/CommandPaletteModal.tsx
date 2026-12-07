@@ -43,6 +43,10 @@ interface CommandPaletteModalProps {
   onOpenSelfOrderPortal?: (params?: { sku?: string; refCode?: string }) => void;
   onOpenMiniCatalog?: () => void;
   onOpenOrderTracker?: () => void;
+  onOpenTasteQuiz?: () => void;
+  onOpenBrewTimer?: () => void;
+  onOpenB2bCalc?: () => void;
+  onOpenWarRoom?: () => void;
   onOpenRoasterMode?: () => void;
   onOpenAccountModal?: () => void;
   onToggleDarkMode?: () => void;
@@ -72,6 +76,10 @@ export function CommandPaletteModal({
   onOpenSelfOrderPortal,
   onOpenMiniCatalog,
   onOpenOrderTracker,
+  onOpenTasteQuiz,
+  onOpenBrewTimer,
+  onOpenB2bCalc,
+  onOpenWarRoom,
   onOpenRoasterMode,
   onOpenAccountModal,
   onToggleDarkMode,
@@ -106,10 +114,74 @@ export function CommandPaletteModal({
             ? "Cấu Hình Kết Nối Các Trang Mạng Xã Hội (FB, TikTok, IG, YouTube, Zalo OA)"
             : "Social Network Connections Hub (FB, TikTok, IG, YouTube, Zalo OA)",
         subtitle: "Kết nối MXH · Gắn Webhook Make/n8n/Zapier, khung giờ vàng, Hashtag, UTM & Ping kiểm thử",
-        keywords: "ket noi mxh mang xa hoi facebook tiktok instagram youtube threads zalo oa webhook make n8n zapier cau hinh trang",
+        keywords: "ket noi mxh mang xa hoi facebook tiktok instagram youtube threads zalo oa webhook make n8n zapier cau hinh trang vercel",
         icon: Radio,
         action: () => go("connections"),
       },
+      ...(onOpenTasteQuiz
+        ? [
+            {
+              id: "tool-taste-quiz",
+              group: lang === "vi" ? "Tiện ích WOW (0đ)" : "WOW Utilities",
+              title: lang === "vi" ? "Trắc Nghiệm Tìm Gu Cà Phê 30 Giây (?quiz=1)" : "30s Coffee Taste Quiz (?quiz=1)",
+              subtitle: "Phân tích hồ sơ vị giác 5 trục & gợi ý mẻ rang ROAR hợp gu kèm nút đặt 1 chạm",
+              keywords: "tim gu ca phe quiz trac nghiem vi giac goi y hat qr",
+              icon: Sparkles,
+              action: () => {
+                onClose();
+                onOpenTasteQuiz();
+              },
+            },
+          ]
+        : []),
+      ...(onOpenBrewTimer
+        ? [
+            {
+              id: "tool-brew-timer",
+              group: lang === "vi" ? "Tiện ích WOW (0đ)" : "WOW Utilities",
+              title: lang === "vi" ? "Đồng Hồ Hướng Dẫn Pha Chế Tương Tác (?brew=1)" : "Interactive Brew Timer (?brew=1)",
+              subtitle: "Tự tính lượng nước theo gram & đếm ngược từng nhịp rót (Phin, Espresso, V60, Cold Brew)",
+              keywords: "dong ho pha che brew timer phin espresso v60 cold brew cong thuc",
+              icon: FlaskConical,
+              action: () => {
+                onClose();
+                onOpenBrewTimer();
+              },
+            },
+          ]
+        : []),
+      ...(onOpenB2bCalc
+        ? [
+            {
+              id: "tool-b2b-calc",
+              group: lang === "vi" ? "Tiện ích WOW (0đ)" : "WOW Utilities",
+              title: lang === "vi" ? "Máy Tính Giá Vốn Ly & Lợi Nhuận Mở Quán B2B (?calc=1)" : "B2B Cafe Profit Calculator (?calc=1)",
+              subtitle: "Tính COGS từng ly, điểm hòa vốn, chiết khấu sỉ 5–10% & xuất PDF gửi Zalo chốt quán",
+              keywords: "may tinh gia von ly loi nhuan mo quan b2b cogs pdf chiet khau si",
+              icon: Calculator,
+              action: () => {
+                onClose();
+                onOpenB2bCalc();
+              },
+            },
+          ]
+        : []),
+      ...(onOpenWarRoom
+        ? [
+            {
+              id: "tool-war-room",
+              group: lang === "vi" ? "Tiện ích WOW (0đ)" : "WOW Utilities",
+              title: lang === "vi" ? "Màn Hình TV Xưởng Rang & CEO War-Room (Toàn màn hình)" : "Live Roastery & CEO TV War-Room",
+              subtitle: "Hiển thị đồng hồ lớn, tiến độ doanh thu tháng, hàng đợi xưởng rang & lịch đăng live",
+              keywords: "tv mode war room man hinh lon xuong rang ceo dashboard truc quan",
+              icon: BarChart3,
+              action: () => {
+                onClose();
+                onOpenWarRoom();
+              },
+            },
+          ]
+        : []),
       {
         id: "tool-full-funnel-orchestrator",
         group: lang === "vi" ? "Công cụ nhanh" : "Quick Tools",

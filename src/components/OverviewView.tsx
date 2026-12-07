@@ -54,6 +54,10 @@ interface OverviewViewProps {
   onNavigateAutomation: () => void;
   onDeepJump: (section: NavSection, subTab?: string) => void;
   onApplyRoarPreset: () => void;
+  onOpenTasteQuiz?: () => void;
+  onOpenBrewTimer?: () => void;
+  onOpenB2bCalc?: () => void;
+  onOpenWarRoom?: () => void;
 }
 
 function countDueReorders(): number {
@@ -91,6 +95,10 @@ export function OverviewView({
   onNavigateAutomation,
   onDeepJump,
   onApplyRoarPreset,
+  onOpenTasteQuiz,
+  onOpenBrewTimer,
+  onOpenB2bCalc,
+  onOpenWarRoom,
 }: OverviewViewProps) {
   const t = TRANSLATIONS[lang].overview;
   const [timeframe, setTimeframe] = useState<"daily" | "weekly" | "monthly">("weekly");
@@ -285,6 +293,72 @@ export function OverviewView({
           </div>
         </div>
       </div>
+
+      {/* Quick WOW Experience & Utility Strip (Vercel-ready public QR links + Live TV Mode) */}
+      {(onOpenTasteQuiz || onOpenBrewTimer || onOpenB2bCalc || onOpenWarRoom) && (
+        <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+          {onOpenTasteQuiz && (
+            <button
+              type="button"
+              onClick={onOpenTasteQuiz}
+              className="p-3.5 bg-white border border-slate-200 hover:border-amber-300 hover:bg-amber-50/40 rounded-2xl text-left transition-all flex items-center justify-between gap-2"
+            >
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-slate-900 truncate">
+                  {lang === "vi" ? "Tìm Gu Cà Phê 30s" : "30s Taste Quiz"}
+                </div>
+                <div className="text-[11px] text-slate-500 font-mono">?quiz=1 · Gợi ý hạt QR</div>
+              </div>
+              <Coffee className="w-4 h-4 text-amber-700 shrink-0" />
+            </button>
+          )}
+          {onOpenBrewTimer && (
+            <button
+              type="button"
+              onClick={onOpenBrewTimer}
+              className="p-3.5 bg-white border border-slate-200 hover:border-blue-300 hover:bg-blue-50/40 rounded-2xl text-left transition-all flex items-center justify-between gap-2"
+            >
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-slate-900 truncate">
+                  {lang === "vi" ? "Đồng Hồ Pha Chế" : "Brew Guide Timer"}
+                </div>
+                <div className="text-[11px] text-slate-500 font-mono">?brew=1 · Phin/V60/Esp</div>
+              </div>
+              <CalendarClock className="w-4 h-4 text-blue-600 shrink-0" />
+            </button>
+          )}
+          {onOpenB2bCalc && (
+            <button
+              type="button"
+              onClick={onOpenB2bCalc}
+              className="p-3.5 bg-white border border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/40 rounded-2xl text-left transition-all flex items-center justify-between gap-2"
+            >
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-slate-900 truncate">
+                  {lang === "vi" ? "Tính Lãi Mở Quán B2B" : "B2B Profit Calc"}
+                </div>
+                <div className="text-[11px] text-slate-500 font-mono">?calc=1 · Xuất PDF sỉ</div>
+              </div>
+              <TrendingUp className="w-4 h-4 text-emerald-600 shrink-0" />
+            </button>
+          )}
+          {onOpenWarRoom && (
+            <button
+              type="button"
+              onClick={onOpenWarRoom}
+              className="p-3.5 bg-slate-900 hover:bg-slate-800 text-white border border-slate-800 rounded-2xl text-left transition-all flex items-center justify-between gap-2"
+            >
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-white truncate">
+                  {lang === "vi" ? "Màn Hình TV War-Room" : "Live TV War-Room"}
+                </div>
+                <div className="text-[11px] text-amber-300 font-mono">Xưởng rang &amp; CEO Live</div>
+              </div>
+              <Zap className="w-4 h-4 text-amber-400 shrink-0" />
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Today's Priority Actions & 4 Instant Workflow Shortcuts */}
       <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">

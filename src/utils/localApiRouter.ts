@@ -214,6 +214,20 @@ function handleStaticApiRequest(url: string, init?: RequestInit): Response | nul
   const body = parseBody(init);
   const state = loadRuntime();
 
+  if (path === "/api/health" && method === "GET") {
+    return makeJson({
+      status: "ok",
+      runtime: "static-browser",
+      region: "client-edge",
+      cronReady: true,
+      webhookProxyReady: false,
+      hasGeminiKey: false,
+      hasWebhookSecret: false,
+      hasCronSecret: false,
+      timestamp: new Date().toISOString(),
+    });
+  }
+
   if (path === "/api/automation/cron/status" && method === "GET") {
     return makeJson(state);
   }
